@@ -59,15 +59,21 @@ def _score_cluster(
         # Fallback if bomb was planted immediately or timer occluded, use cluster start
         return 0.0, float(ts[0]), 0.1
 
-    # Detect freeze-time -> live jump: timer jumps UP by > 40s (e.g. 0:01 -> 1:55)
+    # Separate leading freeze-time (<=35s before jump up to ~1:55) from trailing next-round leaks.
     live_start_pos = 0
+    live_end_pos = m_vals.size
     for k in range(1, m_vals.size):
         if m_vals[k] - m_vals[k - 1] > 40.0:
-            live_start_pos = k
-            break
+            if float(np.max(m_vals[:k])) < 35.0:
+                # Leading freeze-time -> live jump
+                live_start_pos = k
+            else:
+                # We already saw live countdown (>=35s); jump up means next round started -> truncate!
+                live_end_pos = k
+                break
 
-    t_live = t_vals[live_start_pos:]
-    m_live = m_vals[live_start_pos:]
+    t_live = t_vals[live_start_pos:live_end_pos]
+    m_live = m_vals[live_start_pos:live_end_pos]
 
     # Filter out spurious freeze-time readings if no jump was caught (e.g., all < 20s at start)
     if live_start_pos == 0 and np.any(m_live >= 40.0):
@@ -147,12 +153,18 @@ def anchor_rounds(
         else:
             exp_l, exp_r = (s0, s1) if t0_left else (s1, s0)
 
-        match_mask = (
-            live_mask
-            & (scan.score_left == exp_l)
-            & (scan.score_right == exp_r)
-            & (scan.timestamps >= min_next_t)
-        )
+        score_match = (scan.score_left == exp_l) & (scan.score_right == exp_r)
+        if scan.round_num_ocr is not None:
+            rn_ocr = scan.round_num_ocr
+            exact_rn = live_mask & (rn_ocr == rnum) & (scan.timestamps >= min_next_t)
+            if int(exact_rn.sum()) >= 5:
+                # Direct "ROUND N" label match — never bleed into neighboring rounds via score fallback
+                match_mask = exact_rn
+            else:
+                match_mask = live_mask & score_match & (scan.timestamps >= min_next_t)
+        else:
+            match_mask = live_mask & score_match & (scan.timestamps >= min_next_t)
+
         match_indices = np.where(match_mask)[0]
         if match_indices.size < 3:
             continue
@@ -165,8 +177,17 @@ def anchor_rounds(
             sc, t0_est, conf = _score_cluster(cl, scan, round_time_s, expected_dur_s)
             if t0_est < min_next_t - 5.0:
                 continue
-            if best_choice is None or sc > best_choice[0]:
+            if best_choice is None:
                 best_choice = (sc, t0_est, conf, int(cl.size))
+            else:
+                # Prefer the earliest high-confidence live cluster unless a later one is much stronger
+                # (prevents stealing a later round's cluster when a brief gap/replay occurs).
+                prev_sc, _, prev_conf, _ = best_choice
+                if prev_conf >= 0.65 and prev_sc >= 3.5:
+                    if sc > prev_sc + 1.5:
+                        best_choice = (sc, t0_est, conf, int(cl.size))
+                elif sc > prev_sc:
+                    best_choice = (sc, t0_est, conf, int(cl.size))
 
         if best_choice is None or best_choice[2] < 0.25:
             continue

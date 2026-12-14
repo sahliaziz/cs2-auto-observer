@@ -18,6 +18,7 @@ from auto_observer.vod.extract import (
 from auto_observer.vod.hud_profile import HudProfile, load_hud_profile
 from auto_observer.vod.ocr import (
     match_player_name,
+    parse_round_label,
     parse_score_int,
     parse_timer_seconds,
     solve_bipartite_roster_lock,
@@ -48,6 +49,11 @@ def test_ocr_score_and_timer_parsers() -> None:
     assert parse_timer_seconds("8.4") == 8.4
     assert parse_timer_seconds("154") == 114.0  # dropped colon
     assert parse_timer_seconds("REPLAY") is None
+
+    assert parse_round_label("ROUND 14") == 14
+    assert parse_round_label("ROUND8") == 8
+    assert parse_round_label("ROUND 2O") == 20
+    assert parse_round_label("MIRAGE") is None
 
 
 def test_closed_vocab_fuzzy_match_and_bipartite_lock() -> None:
@@ -113,8 +119,8 @@ def _make_synthetic_hud_frame(
         hx1, hy1, hx2, hy2 = slot.hp_bar_roi.to_px(w, h)
         if alive_slots[i]:
             frame[cy1:cy2, cx1:cx2] = (55, 55, 55)
-            # Saturated team color HP bar (blue left, amber right)
-            hp_col = (220, 140, 30) if i < 5 else (30, 175, 235)
+            # Bright opaque team-color HP / outer slot strip
+            hp_col = (250, 220, 140) if i < 5 else (140, 220, 250)
             frame[hy1:hy2, hx1:hx2] = hp_col
         else:
             # Dead player: darkened desaturated card

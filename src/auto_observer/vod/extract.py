@@ -13,6 +13,7 @@ from auto_observer.vod.hud_profile import HudProfile
 from auto_observer.vod.ocr import (
     OcrEngine,
     match_player_name,
+    parse_round_label,
     parse_score_int,
     parse_timer_seconds,
     solve_bipartite_roster_lock,
@@ -57,10 +58,14 @@ def detect_sidebar_alive(
         mean_s = float(hsv[:, :, 1].mean())
         mean_v = float(hsv[:, :, 2].mean())
         p90_v = float(np.percentile(hsv[:, :, 2], 90))
-        # Alive bars have team-color HP saturation + brightness; dead translucent cards desaturate
-        score = 0.5 * p90_v + 0.5 * mean_s
-        energy[i] = score
-        alive[i] = (p90_v >= th_v) and (mean_s >= th_s)
+        if th_v >= 120.0:
+            # Bright opaque outer slot-number strip (ESL 2026: alive meanV ~200+, dead ~80-124)
+            energy[i] = mean_v
+            alive[i] = (mean_v >= th_v) and (p90_v >= min(220.0, th_v + 40.0))
+        else:
+            # Generic team-color HP bar HUDs
+            energy[i] = 0.5 * p90_v + 0.5 * mean_s
+            alive[i] = (p90_v >= th_v) and (mean_s >= th_s)
     return alive, energy
 
 
@@ -267,6 +272,7 @@ class CoarseScanResult:
     slot_to_player: dict[int, int]
     team0_on_left: bool
     roster_lock_score: float
+    round_num_ocr: np.ndarray | None = None  # (M,) int32 (-1 if unreadable / HUD has no label)
 
 
 def coarse_scan_vod(
@@ -283,13 +289,14 @@ def coarse_scan_vod(
     target_width: int = 1280,
     max_roster_sample_frames: int = 24,
 ) -> CoarseScanResult:
-    """Pass 1: 1 fps scan extracting scores, round timers, replays, and half-level roster lock."""
+    """Pass 1: 1 fps scan extracting scores, round labels, timers, replays, and roster lock."""
     ocr = ocr or OcrEngine()
     ts_list: list[float] = []
     hud_list: list[bool] = []
     rep_list: list[bool] = []
     sl_list: list[int] = []
     sr_list: list[int] = []
+    rn_list: list[int] = []
     tm_list: list[float] = []
     bm_list: list[bool] = []
 
@@ -299,21 +306,27 @@ def coarse_scan_vod(
 
     prev_sl_crop: np.ndarray | None = None
     prev_sr_crop: np.ndarray | None = None
+    prev_rn_crop: np.ndarray | None = None
     last_sl = -1
     last_sr = -1
-    chg_th = profile.thresholds.ocr_change_thresh
+    last_rn = -1
+    # Tight change threshold for single-digit score/round boxes (e.g. 4->5 changes ~3-4 L1)
+    score_chg_th = min(profile.thresholds.ocr_change_thresh, 1.5)
 
-    for t_vod, frame in iter_video_frames(
-        vod_path,
-        fps=fps,
-        start_sec=start_sec,
-        end_sec=end_sec,
-        target_width=target_width,
+    for frame_i, (t_vod, frame) in enumerate(
+        iter_video_frames(
+            vod_path,
+            fps=fps,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            target_width=target_width,
+        )
     ):
         hud_ok = is_live_hud_present(frame, profile)
         replay_flag = False
         sl = -1
         sr = -1
+        rn = -1
         tm = float("nan")
         bomb_on = False
 
@@ -322,17 +335,28 @@ def coarse_scan_vod(
             if not replay_flag:
                 sl_crop = profile.top_bar.score_left.crop(frame)
                 sr_crop = profile.top_bar.score_right.crop(frame)
-                if _crop_l1_diff(prev_sl_crop, sl_crop) >= chg_th:
+                periodic = (frame_i % 4 == 0)
+                if periodic or _crop_l1_diff(prev_sl_crop, sl_crop) >= score_chg_th:
                     txt_l, cl = ocr.read_text(sl_crop)
                     parsed_l = parse_score_int(txt_l) if cl >= 0.60 else None
                     last_sl = parsed_l if parsed_l is not None else -1
                     prev_sl_crop = sl_crop
-                if _crop_l1_diff(prev_sr_crop, sr_crop) >= chg_th:
+                if periodic or _crop_l1_diff(prev_sr_crop, sr_crop) >= score_chg_th:
                     txt_r, cr = ocr.read_text(sr_crop)
                     parsed_r = parse_score_int(txt_r) if cr >= 0.60 else None
                     last_sr = parsed_r if parsed_r is not None else -1
                     prev_sr_crop = sr_crop
                 sl, sr = last_sl, last_sr
+
+                if profile.top_bar.round_label is not None:
+                    rn_crop = profile.top_bar.round_label.crop(frame)
+                    # Always re-OCR round_label every 2s or on any subtle pixel change
+                    if (frame_i % 2 == 0) or _crop_l1_diff(prev_rn_crop, rn_crop) >= 1.2:
+                        txt_rn, crn = ocr.read_text(rn_crop)
+                        parsed_rn = parse_round_label(txt_rn) if crn >= 0.65 else None
+                        last_rn = parsed_rn if parsed_rn is not None else -1
+                        prev_rn_crop = rn_crop
+                    rn = last_rn
 
                 bomb_on = is_bomb_icon_active(frame, profile)
                 if not bomb_on:
@@ -359,14 +383,17 @@ def coarse_scan_vod(
         else:
             prev_sl_crop = None
             prev_sr_crop = None
+            prev_rn_crop = None
             last_sl = -1
             last_sr = -1
+            last_rn = -1
 
         ts_list.append(t_vod)
         hud_list.append(hud_ok)
         rep_list.append(replay_flag)
         sl_list.append(sl)
         sr_list.append(sr)
+        rn_list.append(rn)
         tm_list.append(tm)
         bm_list.append(bomb_on)
 
@@ -385,6 +412,11 @@ def coarse_scan_vod(
         slot_to_player=slot_to_player,
         team0_on_left=team0_on_left,
         roster_lock_score=lock_score,
+        round_num_ocr=(
+            np.asarray(rn_list, dtype=np.int32)
+            if profile.top_bar.round_label is not None
+            else None
+        ),
     )
 
 

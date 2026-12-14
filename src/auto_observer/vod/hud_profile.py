@@ -50,6 +50,7 @@ class TopBarROI:
     score_right: BBox
     round_timer: BBox
     bomb_icon: BBox
+    round_label: BBox | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,7 @@ def load_hud_profile(path: Path | str) -> HudProfile:
             score_right=BBox.from_seq(tb["score_right"]),
             round_timer=BBox.from_seq(tb["round_timer"]),
             bomb_icon=BBox.from_seq(tb["bomb_icon"]),
+            round_label=BBox.from_seq(tb["round_label"]) if tb.get("round_label") else None,
         ),
         observed_card=ObservedCardROI(
             presence_roi=BBox.from_seq(oc["presence_roi"]),

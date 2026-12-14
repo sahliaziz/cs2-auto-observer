@@ -11,6 +11,7 @@ top_bar:
   team_name_right: [0.508, 0.018, 0.604, 0.052]
   score_left: [0.448, 0.056, 0.480, 0.118]
   score_right: [0.520, 0.056, 0.552, 0.118]
+  round_label: [0.480, 0.058, 0.520, 0.086]
   round_timer: [0.482, 0.082, 0.518, 0.118]
   bomb_icon: [0.482, 0.060, 0.518, 0.118]
 
@@ -22,50 +23,51 @@ observed_card:
 
 sidebars:
   # 5 left player cards (exact 38px vertical pitch on 480p: y=[290..326] .. [442..478])
+  # `hp_bar_roi` targets the opaque far-outer vertical slot-number strip (vanishes when dead).
   left_slots:
     - card_bbox: [0.008, 0.604, 0.168, 0.679]
       highlight_roi: [0.008, 0.604, 0.168, 0.679]
       name_roi: [0.016, 0.606, 0.072, 0.635]
-      hp_bar_roi: [0.018, 0.610, 0.164, 0.674]
+      hp_bar_roi: [0.007, 0.606, 0.015, 0.677]
     - card_bbox: [0.008, 0.683, 0.168, 0.758]
       highlight_roi: [0.008, 0.683, 0.168, 0.758]
       name_roi: [0.016, 0.685, 0.072, 0.714]
-      hp_bar_roi: [0.018, 0.689, 0.164, 0.753]
+      hp_bar_roi: [0.007, 0.685, 0.015, 0.756]
     - card_bbox: [0.008, 0.763, 0.168, 0.838]
       highlight_roi: [0.008, 0.763, 0.168, 0.838]
       name_roi: [0.016, 0.765, 0.072, 0.794]
-      hp_bar_roi: [0.018, 0.769, 0.164, 0.833]
+      hp_bar_roi: [0.007, 0.765, 0.015, 0.836]
     - card_bbox: [0.008, 0.842, 0.168, 0.917]
       highlight_roi: [0.008, 0.842, 0.168, 0.917]
       name_roi: [0.016, 0.844, 0.072, 0.873]
-      hp_bar_roi: [0.018, 0.848, 0.164, 0.912]
+      hp_bar_roi: [0.007, 0.844, 0.015, 0.915]
     - card_bbox: [0.008, 0.921, 0.168, 0.996]
       highlight_roi: [0.008, 0.921, 0.168, 0.996]
       name_roi: [0.016, 0.923, 0.072, 0.952]
-      hp_bar_roi: [0.018, 0.927, 0.164, 0.991]
+      hp_bar_roi: [0.007, 0.923, 0.015, 0.994]
 
   # 5 right player cards (exact horizontal mirror of left_slots)
   right_slots:
     - card_bbox: [0.832, 0.604, 0.992, 0.679]
       highlight_roi: [0.832, 0.604, 0.992, 0.679]
       name_roi: [0.920, 0.606, 0.983, 0.635]
-      hp_bar_roi: [0.836, 0.610, 0.982, 0.674]
+      hp_bar_roi: [0.985, 0.606, 0.993, 0.677]
     - card_bbox: [0.832, 0.683, 0.992, 0.758]
       highlight_roi: [0.832, 0.683, 0.992, 0.758]
       name_roi: [0.920, 0.685, 0.983, 0.714]
-      hp_bar_roi: [0.836, 0.689, 0.982, 0.753]
+      hp_bar_roi: [0.985, 0.685, 0.993, 0.756]
     - card_bbox: [0.832, 0.763, 0.992, 0.838]
       highlight_roi: [0.832, 0.763, 0.992, 0.838]
       name_roi: [0.920, 0.765, 0.983, 0.794]
-      hp_bar_roi: [0.836, 0.769, 0.982, 0.833]
+      hp_bar_roi: [0.985, 0.765, 0.993, 0.836]
     - card_bbox: [0.832, 0.842, 0.992, 0.917]
       highlight_roi: [0.832, 0.842, 0.992, 0.917]
       name_roi: [0.920, 0.844, 0.983, 0.873]
-      hp_bar_roi: [0.836, 0.848, 0.982, 0.912]
+      hp_bar_roi: [0.985, 0.844, 0.993, 0.915]
     - card_bbox: [0.832, 0.921, 0.992, 0.996]
       highlight_roi: [0.832, 0.921, 0.992, 0.996]
       name_roi: [0.920, 0.923, 0.983, 0.952]
-      hp_bar_roi: [0.836, 0.927, 0.982, 0.991]
+      hp_bar_roi: [0.985, 0.923, 0.993, 0.994]
 
 replay_guard:
   # Clean area directly below the top scoreboard (avoids top-left map veto & top-right sponsor)
@@ -77,7 +79,8 @@ thresholds:
   top_bar_min_std: 22.0
   slot_highlight_margin: 14.0
   slot_highlight_min_val: 115.0
-  alive_hp_min_val: 55.0
+  # Outer vertical slot-number strip: alive meanV ~197-212, dead meanV ~80-124
+  alive_hp_min_val: 158.0
   alive_hp_min_sat: 35.0
   ocr_change_thresh: 5.5
   name_match_min_score: 68.0

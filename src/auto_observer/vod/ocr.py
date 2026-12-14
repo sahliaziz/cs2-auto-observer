@@ -50,13 +50,26 @@ def normalize_player_name(raw: str) -> str:
 
 
 def parse_score_int(raw: str) -> int | None:
-    """Parse a scoreboard integer (0..40) from noisy OCR text."""
+    """Parse a scoreboard integer (0..45) from noisy OCR text."""
     cleaned = raw.strip().translate(_DIGIT_FIX)
     m = re.search(r"\d{1,2}", cleaned)
     if not m:
         return None
     val = int(m.group(0))
     return val if 0 <= val <= 45 else None
+
+
+def parse_round_label(raw: str) -> int | None:
+    """Parse ESL/broadcast 'ROUND 14' / 'ROUND8' / 'R14' label into round number (1..60)."""
+    cleaned = raw.strip().upper().replace(" ", "")
+    m = re.search(r"R(?:OUND|ND|D)?([0-9OILSZB]{1,2})", cleaned)
+    if not m:
+        return None
+    digits = m.group(1).translate(_DIGIT_FIX)
+    if not digits.isdigit():
+        return None
+    val = int(digits)
+    return val if 1 <= val <= 60 else None
 
 
 def parse_timer_seconds(raw: str) -> float | None:

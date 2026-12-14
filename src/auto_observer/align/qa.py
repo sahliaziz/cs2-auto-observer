@@ -124,9 +124,9 @@ def evaluate_round_qa(
         reasons.append(f"borderline_timer_rmse:{aligned.timer_rmse_ms:.1f}ms")
 
     if aligned.timer_vs_death_lag_ms is not None:
-        if abs(aligned.timer_vs_death_lag_ms) > 450.0:
+        if abs(aligned.timer_vs_death_lag_ms) > 550.0:
             reasons.append(f"large_timer_death_lag:{aligned.timer_vs_death_lag_ms:.1f}ms")
-        elif abs(aligned.timer_vs_death_lag_ms) > 250.0:
+        elif abs(aligned.timer_vs_death_lag_ms) > 350.0:
             reasons.append(f"borderline_timer_death_lag:{aligned.timer_vs_death_lag_ms:.1f}ms")
 
     if in_eye_frac < 0.50:

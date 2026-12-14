@@ -282,15 +282,18 @@ def sync_round_observations(
     else:
         t0_final = t0_coarse
 
-    # Optional bomb-plant transition sanity check
+    # Optional bomb-plant transition sanity check (ignore early freeze/transition flashes)
     bomb_lag_ms: float | None = None
     if bomb_plant_tick >= freeze_end_tick and obs.bomb_icon.size >= 3:
-        # Find first sustained (2+ frames) bomb icon activation
-        consec = obs.bomb_icon[:-1] & obs.bomb_icon[1:]
-        if consec.any():
-            first_idx = int(np.argmax(consec))
-            t_bomb_vod = float(obs.timestamps[first_idx])
-            expected_bomb_t = t0_final + (bomb_plant_tick - freeze_end_tick) / tick_rate
+        expected_bomb_t = t0_final + (bomb_plant_tick - freeze_end_tick) / tick_rate
+        clean_bomb = obs.bomb_icon & (obs.timestamps >= t0_final + 5.0)
+        # Rising edges of sustained (2+ consecutive frames) bomb-icon runs
+        prev_off = np.concatenate([[True], ~clean_bomb[:-1]])
+        rising = prev_off[:-1] & clean_bomb[:-1] & clean_bomb[1:]
+        if rising.any():
+            cand_idxs = np.where(rising)[0]
+            best_idx = int(cand_idxs[np.argmin(np.abs(obs.timestamps[cand_idxs] - expected_bomb_t))])
+            t_bomb_vod = float(obs.timestamps[best_idx])
             bomb_lag_ms = (t_bomb_vod - expected_bomb_t) * 1000.0
 
     aligned_ticks = np.round(
