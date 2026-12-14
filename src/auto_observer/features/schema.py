@@ -173,6 +173,60 @@ EDGE_IDX = {name: i for i, name in enumerate(EDGE_FEATURES)}
 GLOBAL_IDX = {name: i for i, name in enumerate(GLOBAL_FEATURES)}
 OBS_IDX = {name: i for i, name in enumerate(OBS_STATE_FEATURES)}
 
+# Canonical active/reserve map vocabulary (0 = unknown/unseen map -> zero spatial residual)
+MAP_VOCAB: tuple[str, ...] = (
+    "unknown",
+    "de_mirage",
+    "de_inferno",
+    "de_anubis",
+    "de_ancient",
+    "de_dust2",
+    "de_nuke",
+    "de_overpass",
+    "de_train",
+    "de_vertigo",
+)
+MAP_NAME_TO_ID: dict[str, int] = {m: i for i, m in enumerate(MAP_VOCAB)}
+
+# World-to-radar normalization parameters (pos_x, pos_y, scale) from awpy map_data.json
+MAP_RADAR_PARAMS: dict[str, tuple[float, float, float]] = {
+    "de_mirage": (-3230.0, 1713.0, 5.0),
+    "de_inferno": (-2087.0, 3870.0, 4.9),
+    "de_anubis": (-2796.0, 3328.0, 5.22),
+    "de_ancient": (-2953.0, 2164.0, 5.0),
+    "de_dust2": (-2476.0, 3239.0, 4.4),
+    "de_nuke": (-3453.0, 2887.0, 7.0),
+    "de_overpass": (-4831.0, 1781.0, 5.2),
+    "de_train": (-2308.0, 2078.0, 4.082077),
+    "de_vertigo": (-3168.0, 1762.0, 4.0),
+}
+
+
+def map_name_to_id(map_name: str) -> int:
+    return MAP_NAME_TO_ID.get(map_name.lower().strip(), 0)
+
+
+def normalize_map_positions(
+    positions: np.ndarray,   # (T, 10, 3) world Hammer units
+    map_name: str,
+    is_alive: np.ndarray,    # (T, 10) bool
+) -> np.ndarray:
+    """Normalize world (x, y, z) to centered radar coords `[-1, 1]` `(T, 10, 3)` float32."""
+    params = MAP_RADAR_PARAMS.get(map_name.lower().strip())
+    out = np.zeros_like(positions, dtype=np.float32)
+    if params is None:
+        return out
+    pos_x, pos_y, scale = params
+    span = scale * 1024.0
+    rx = ((positions[:, :, 0] - pos_x) / span) * 2.0 - 1.0
+    ry = ((pos_y - positions[:, :, 1]) / span) * 2.0 - 1.0
+    rz = np.clip(positions[:, :, 2] / 500.0, -2.0, 2.0)
+    out[:, :, 0] = np.clip(rx, -1.5, 1.5)
+    out[:, :, 1] = np.clip(ry, -1.5, 1.5)
+    out[:, :, 2] = rz
+    out[~is_alive] = 0.0
+    return out
+
 
 def compute_obs_state_features(
     prev_obs: int,

@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader
 from auto_observer.dataset.builder import NormStats, RoundSample
 from auto_observer.dataset.torch_dataset import ObserverRoundDataset, collate_rounds
 from auto_observer.eval.metrics import evaluate_predictions
+from auto_observer.features.schema import map_name_to_id
 from auto_observer.models.decode import calibrate_stay_scale, rollout_st_obsnet
 from auto_observer.models.st_obsnet import STObsNet, STObsNetConfig, build_torch_obs_state_step
 from auto_observer.train.losses import factorized_observer_loss
@@ -25,6 +26,8 @@ class TrainConfig:
     n_blocks: int = 2
     dropout: float = 0.15
     lookahead_steps: int = 0
+    use_map_spatial: bool = False
+    map_spatial_dropout: float = 0.35
     seed: int = 42
     epochs: int = 30
     batch_size: int = 8
@@ -62,6 +65,8 @@ def _forward_batch_with_scheduled_sampling(
     xe = batch["X_edge"].to(device)
     xe_raw = batch["X_edge_raw"].to(device)
     xg = batch["X_global"].to(device)
+    map_pos = batch["map_pos"].to(device)
+    map_id = batch["map_id"].to(device)
     is_alive = batch["is_alive"].to(device)
     tsd = batch["time_since_death"].to(device)
     y = batch["y"].to(device)
@@ -69,7 +74,7 @@ def _forward_batch_with_scheduled_sampling(
     dt_step = batch["dt_step"].to(device)  # (B,)
 
     B, T, _, _ = xp.shape
-    h, u = model.encode_backbone(xp, xe, xg, is_alive)  # (B, T, 10, D), (B, T, 10)
+    h, u = model.encode_backbone(xp, xe, xg, is_alive, map_pos=map_pos, map_id=map_id)  # (B, T, 10, D), (B, T, 10)
 
     s_steps: list[torch.Tensor] = []
     prev_obs = torch.full((B,), -1, dtype=torch.long, device=device)
@@ -150,8 +155,15 @@ def train_st_obsnet(
         n_blocks=cfg.n_blocks,
         dropout=cfg.dropout,
         lookahead_steps=cfg.lookahead_steps,
+        use_map_spatial=cfg.use_map_spatial,
+        map_spatial_dropout=cfg.map_spatial_dropout,
     )
     model = STObsNet(model_cfg).to(device)
+    if model.map_spatial is not None:
+        for s in train_samples:
+            mid = map_name_to_id(s.map_name)
+            if 0 < mid < model.map_spatial.trained_map_mask.numel():
+                model.map_spatial.trained_map_mask[mid] = True
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(cfg.epochs, 1))
     scaler = torch.amp.GradScaler("cuda", enabled=(use_amp and amp_dtype == torch.float16))

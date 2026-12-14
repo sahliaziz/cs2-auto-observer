@@ -168,6 +168,7 @@ def cmd_train_nn(
     config: Path = typer.Option(Path("configs/train_default.yaml"), help="Training config YAML."),
     lookahead_steps: int | None = typer.Option(None, help="Override lookahead_steps (0 = strictly causal)."),
     epochs: int | None = typer.Option(None, help="Override training epochs."),
+    use_map_spatial: bool = typer.Option(False, "--use-map-spatial", help="Enable map-conditioned Fourier radar positional branch."),
 ) -> None:
     """Train ST-ObsNet with mixed precision + scheduled sampling on RTX 3050 / CPU."""
     raw = yaml.safe_load(config.read_text()) if config.exists() else {}
@@ -181,6 +182,8 @@ def cmd_train_nn(
         n_blocks=int(mcfg.get("n_blocks", 2)),
         dropout=float(mcfg.get("dropout", 0.15)),
         lookahead_steps=int(lookahead_steps if lookahead_steps is not None else mcfg.get("lookahead_steps", 0)),
+        use_map_spatial=bool(use_map_spatial or mcfg.get("use_map_spatial", False)),
+        map_spatial_dropout=float(mcfg.get("map_spatial_dropout", 0.35)),
         seed=int(tcfg.get("seed", 42)),
         epochs=int(epochs if epochs is not None else tcfg.get("epochs", 30)),
         batch_size=int(tcfg.get("batch_size", 8)),

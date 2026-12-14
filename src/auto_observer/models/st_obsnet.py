@@ -22,9 +22,12 @@ from auto_observer.features.schema import (
     EDGE_FEATURES,
     EDGE_IDX,
     GLOBAL_FEATURES,
+    GLOBAL_IDX,
+    MAP_VOCAB,
     OBS_IDX,
     OBS_STATE_FEATURES,
     PLAYER_FEATURES,
+    PLAYER_IDX,
 )
 
 
@@ -39,6 +42,71 @@ class STObsNetConfig:
     n_blocks: int = 2
     dropout: float = 0.15
     lookahead_steps: int = 0
+    # Optional map-conditioned spatial branch (Fourier radar coords + map_id FiLM + spatial dropout)
+    use_map_spatial: bool = False
+    num_maps: int = len(MAP_VOCAB)
+    map_spatial_dropout: float = 0.35
+
+
+class MapSpatialEncoder(nn.Module):
+    """Map-conditioned Fourier positional encoder with FiLM modulation & zero-shot fallback."""
+
+    def __init__(self, d_model: int, num_maps: int, dropout: float, spatial_dropout: float) -> None:
+        super().__init__()
+        self.spatial_dropout = float(spatial_dropout)
+        # Fourier features of (rx, ry, rz) at freqs [1, 2, 4] -> 3 + 3*2*3 = 21 + side + time = 23
+        self.register_buffer("freqs", torch.tensor([1.0, 2.0, 4.0], dtype=torch.float32) * math.pi)
+        self.pos_mlp = nn.Sequential(
+            nn.Linear(23, d_model),
+            nn.LayerNorm(d_model),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_model, d_model),
+        )
+        self.map_emb = nn.Embedding(num_maps, 32)
+        self.map_film = nn.Linear(32, 2 * d_model)
+        # Initialize FiLM near identity and scale down residual so training starts smoothly
+        nn.init.zeros_(self.map_film.weight)
+        nn.init.zeros_(self.map_film.bias)
+        self.out_scale = nn.Parameter(torch.tensor(0.25))
+        # Tracks which map IDs were actually observed during training so unseen maps zero out automatically
+        self.register_buffer("trained_map_mask", torch.zeros(num_maps, dtype=torch.bool))
+
+    def forward(
+        self,
+        map_pos: torch.Tensor,    # (B, T, 10, 3) radar-normalized xyz
+        map_id: torch.Tensor,     # (B,) int64 (0 = unknown map)
+        side_is_t: torch.Tensor,  # (B, T, 10, 1)
+        time_norm: torch.Tensor,  # (B, T, 10, 1)
+        is_alive: torch.Tensor,   # (B, T, 10) bool
+    ) -> torch.Tensor:
+        B, T, N, _ = map_pos.shape
+        # Fourier features (B, T, 10, 3, 3) -> sin/cos -> (B, T, 10, 18)
+        ang = map_pos.unsqueeze(-1) * self.freqs  # (B, T, 10, 3, 3)
+        fourier = torch.cat([torch.sin(ang), torch.cos(ang)], dim=-1).view(B, T, N, 18)
+        raw = torch.cat([map_pos, fourier, side_is_t, time_norm], dim=-1)  # (B, T, 10, 23)
+        h = self.pos_mlp(raw)  # (B, T, 10, D)
+
+        safe_id = map_id.clamp(0, self.map_emb.num_embeddings - 1)
+        m_emb = self.map_emb(safe_id)  # (B, 32)
+        gamma, beta = self.map_film(m_emb).chunk(2, dim=-1)  # each (B, D)
+        h = (1.0 + gamma[:, None, None, :]) * h + beta[:, None, None, :]
+
+        # Zero out for unknown/unseen maps and dead players
+        if self.training or not bool(self.trained_map_mask.any().item()):
+            known = safe_id > 0
+        else:
+            known = self.trained_map_mask[safe_id] & (safe_id > 0)
+        known_mask = known.to(h.dtype)[:, None, None, None]
+        alive_mask = is_alive.to(h.dtype).unsqueeze(-1)
+        h = h * known_mask * alive_mask
+
+        # Whole-sequence spatial-branch dropout during training prevents coordinate overfitting
+        if self.training and self.spatial_dropout > 0.0:
+            keep = (torch.rand((B, 1, 1, 1), device=h.device) >= self.spatial_dropout).to(h.dtype)
+            h = h * keep / max(1.0 - self.spatial_dropout, 1e-4)
+
+        return self.out_scale * h
 
 
 class EdgeBiasedSpatialAttention(nn.Module):
@@ -155,6 +223,14 @@ class STObsNet(nn.Module):
             nn.GELU(),
         )
 
+        self.map_spatial = (
+            MapSpatialEncoder(
+                d, self.cfg.num_maps, self.cfg.dropout, self.cfg.map_spatial_dropout
+            )
+            if self.cfg.use_map_spatial
+            else None
+        )
+
         self.blocks = nn.ModuleList(
             [
                 SpatioTemporalBlock(d, self.cfg.edge_dim, self.cfg.n_heads, self.cfg.dropout)
@@ -201,15 +277,23 @@ class STObsNet(nn.Module):
 
     def encode_backbone(
         self,
-        x_player: torch.Tensor,   # (B, T, 10, F_p)
-        x_edge: torch.Tensor,     # (B, T, 10, 10, F_e)
-        x_global: torch.Tensor,   # (B, T, F_g)
-        is_alive: torch.Tensor,   # (B, T, 10) bool
+        x_player: torch.Tensor,          # (B, T, 10, F_p)
+        x_edge: torch.Tensor,            # (B, T, 10, 10, F_e)
+        x_global: torch.Tensor,          # (B, T, F_g)
+        is_alive: torch.Tensor,          # (B, T, 10) bool
+        *,
+        map_pos: torch.Tensor | None = None,  # (B, T, 10, 3) radar-normalized xyz
+        map_id: torch.Tensor | None = None,   # (B,) int64
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Compute contextual embeddings `h (B,T,10,D)` and intrinsic scores `u (B,T,10)`."""
         B, T, N, _ = x_player.shape
         g_broad = x_global[:, :, None, :].expand(B, T, N, -1)
         h = self.in_proj(torch.cat([x_player, g_broad], dim=-1))
+
+        if self.map_spatial is not None and map_pos is not None and map_id is not None:
+            side_t = x_player[:, :, :, PLAYER_IDX["side_is_t"] : PLAYER_IDX["side_is_t"] + 1]
+            t_norm = g_broad[:, :, :, GLOBAL_IDX["time_since_freeze_end_norm"] : GLOBAL_IDX["time_since_freeze_end_norm"] + 1]
+            h = h + self.map_spatial(map_pos, map_id, side_t, t_norm, is_alive)
 
         for blk in self.blocks:
             h = blk(h, x_edge, is_alive)

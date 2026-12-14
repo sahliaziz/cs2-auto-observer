@@ -181,6 +181,73 @@ def test_st_obsnet_strict_causality_and_lookahead_ablation() -> None:
     assert not torch.allclose(u_la_a[:, t0], u_la_b[:, t0], atol=1e-5)
 
 
+def test_st_obsnet_map_spatial_invariants() -> None:
+    """Verify permutation equivariance, strict causality, and zero-shot fallback of MapSpatialEncoder."""
+    torch.manual_seed(7)
+    model = STObsNet(
+        STObsNetConfig(
+            d_model=32,
+            n_heads=4,
+            n_blocks=2,
+            dropout=0.0,
+            lookahead_steps=0,
+            use_map_spatial=True,
+            map_spatial_dropout=0.0,
+        )
+    )
+    assert model.map_spatial is not None
+    # Simulate a model whose spatial branch was trained ONLY on map_id=1 (de_mirage)
+    model.map_spatial.trained_map_mask[1] = True
+    model.eval()
+
+    B, T = 2, 16
+    xp = torch.randn(B, T, 10, len(PLAYER_FEATURES))
+    xe = torch.randn(B, T, 10, 10, len(EDGE_FEATURES))
+    xg = torch.randn(B, T, len(GLOBAL_FEATURES))
+    alive = torch.ones(B, T, 10, dtype=torch.bool)
+    alive[:, 10:, 4] = False
+    map_pos = torch.randn(B, T, 10, 3).clamp(-1.0, 1.0)
+    map_id_seen = torch.tensor([1, 1], dtype=torch.long)
+
+    # 1. Permutation equivariance with map_pos enabled
+    perm = torch.tensor([3, 8, 1, 9, 0, 6, 2, 7, 4, 5], dtype=torch.long)
+    with torch.no_grad():
+        _, u1 = model.encode_backbone(xp, xe, xg, alive, map_pos=map_pos, map_id=map_id_seen)
+        _, u2 = model.encode_backbone(
+            xp[:, :, perm, :],
+            xe[:, :, perm, :][:, :, :, perm, :],
+            xg,
+            alive[:, :, perm],
+            map_pos=map_pos[:, :, perm, :],
+            map_id=map_id_seen,
+        )
+    assert torch.allclose(u1[:, :, perm], u2, atol=1e-4)
+
+    # 2. Strict causality when map_pos changes only in the future (t > t0)
+    t0 = 7
+    map_pos_fut = map_pos.clone()
+    map_pos_fut[:, t0 + 1 :] += 0.9
+    with torch.no_grad():
+        h_a, u_a = model.encode_backbone(xp, xe, xg, alive, map_pos=map_pos, map_id=map_id_seen)
+        h_b, u_b = model.encode_backbone(xp, xe, xg, alive, map_pos=map_pos_fut, map_id=map_id_seen)
+    assert torch.allclose(h_a[:, : t0 + 1], h_b[:, : t0 + 1], atol=0.0)
+    assert torch.allclose(u_a[:, : t0 + 1], u_b[:, : t0 + 1], atol=0.0)
+    # Seen map DOES respond to spatial coordinates
+    assert not torch.allclose(u_a[:, t0 + 1 :], u_b[:, t0 + 1 :], atol=1e-5)
+
+    # 3. Zero-shot fallback: unknown map_id=0 AND unseen vocab map_id=2 both zero out spatial residual
+    with torch.no_grad():
+        _, u_no_spatial = model.encode_backbone(xp, xe, xg, alive, map_pos=None, map_id=None)
+        _, u_unk = model.encode_backbone(
+            xp, xe, xg, alive, map_pos=map_pos, map_id=torch.tensor([0, 0], dtype=torch.long)
+        )
+        _, u_unseen = model.encode_backbone(
+            xp, xe, xg, alive, map_pos=map_pos_fut, map_id=torch.tensor([2, 2], dtype=torch.long)
+        )
+    assert torch.allclose(u_no_spatial, u_unk, atol=1e-6)
+    assert torch.allclose(u_no_spatial, u_unseen, atol=1e-6)
+
+
 def test_end_to_end_baselines_lgbm_and_st_obsnet(tmp_path: Path) -> None:
     train_rounds = [_make_synthetic_round(i, i + 1, T=80) for i in range(6)]
     val_rounds = [_make_synthetic_round(100 + i, i + 1, T=80) for i in range(2)]

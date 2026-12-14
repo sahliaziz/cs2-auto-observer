@@ -7,6 +7,7 @@ import torch
 
 from auto_observer.dataset.builder import NormStats, RoundSample
 from auto_observer.eval.metrics import EvaluationReport, evaluate_predictions
+from auto_observer.features.schema import map_name_to_id, normalize_map_positions
 from auto_observer.models.st_obsnet import STObsNet, build_torch_obs_state_step
 
 
@@ -36,8 +37,11 @@ def rollout_st_obsnet(
     xg_t = torch.from_numpy(xg).unsqueeze(0).to(dev)
     alive_t = torch.from_numpy(sample.is_alive).unsqueeze(0).to(dev)
     tsd_t = torch.from_numpy(sample.time_since_death).unsqueeze(0).to(dev)
+    map_pos_np = normalize_map_positions(sample.positions, sample.map_name, sample.is_alive)
+    map_pos_t = torch.from_numpy(map_pos_np).unsqueeze(0).to(dev)
+    map_id_t = torch.tensor([map_name_to_id(sample.map_name)], dtype=torch.long, device=dev)
 
-    h, u = model.encode_backbone(xp_t, xe_t, xg_t, alive_t)  # (1, T, 10, D), (1, T, 10)
+    h, u = model.encode_backbone(xp_t, xe_t, xg_t, alive_t, map_pos=map_pos_t, map_id=map_id_t)  # (1, T, 10, D), (1, T, 10)
     T = sample.ticks.shape[0]
     dt_step = sample.sample_every_ticks / sample.tick_rate
 

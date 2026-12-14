@@ -7,6 +7,7 @@ import torch
 from torch.utils.data import Dataset
 
 from auto_observer.dataset.builder import NormStats, RoundSample
+from auto_observer.features.schema import map_name_to_id, normalize_map_positions
 
 
 class ObserverRoundDataset(Dataset):
@@ -37,6 +38,8 @@ class ObserverRoundDataset(Dataset):
         loss_mask = s.loss_mask.copy()
         is_switch = s.is_switch.copy()
         edge_raw = s.X_edge.copy()
+        map_pos = normalize_map_positions(s.positions, s.map_name, s.is_alive)
+        map_id = map_name_to_id(s.map_name)
 
         if self.permute_slots:
             perm = self._rng.permutation(10)
@@ -47,6 +50,7 @@ class ObserverRoundDataset(Dataset):
             edge_raw = edge_raw[:, perm, :, :][:, :, perm, :]
             is_alive = is_alive[:, perm]
             tsd = tsd[:, perm]
+            map_pos = map_pos[:, perm, :]
             valid_y = y >= 0
             y[valid_y] = inv[y[valid_y]]
 
@@ -55,6 +59,8 @@ class ObserverRoundDataset(Dataset):
             "X_edge": torch.from_numpy(xe),                   # (T, 10, 10, F_e)
             "X_edge_raw": torch.from_numpy(edge_raw),         # (T, 10, 10, F_e) unscaled for obs_state
             "X_global": torch.from_numpy(xg),                 # (T, F_g)
+            "map_pos": torch.from_numpy(map_pos),             # (T, 10, 3) radar-normalized xyz
+            "map_id": torch.tensor(map_id, dtype=torch.long),
             "is_alive": torch.from_numpy(is_alive),           # (T, 10) bool
             "time_since_death": torch.from_numpy(tsd),        # (T, 10) float32
             "y": torch.from_numpy(y),                         # (T,) int64
@@ -76,6 +82,8 @@ def collate_rounds(batch: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tens
     xe = torch.zeros((B, T_max, 10, 10, fe), dtype=torch.float32)
     xe_raw = torch.zeros((B, T_max, 10, 10, fe), dtype=torch.float32)
     xg = torch.zeros((B, T_max, fg), dtype=torch.float32)
+    map_pos = torch.zeros((B, T_max, 10, 3), dtype=torch.float32)
+    map_id = torch.zeros(B, dtype=torch.long)
     is_alive = torch.zeros((B, T_max, 10), dtype=torch.bool)
     tsd = torch.zeros((B, T_max, 10), dtype=torch.float32)
     y = torch.full((B, T_max), -1, dtype=torch.long)
@@ -91,6 +99,8 @@ def collate_rounds(batch: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tens
         xe[b, :T] = item["X_edge"]
         xe_raw[b, :T] = item["X_edge_raw"]
         xg[b, :T] = item["X_global"]
+        map_pos[b, :T] = item["map_pos"]
+        map_id[b] = item["map_id"]
         is_alive[b, :T] = item["is_alive"]
         tsd[b, :T] = item["time_since_death"]
         y[b, :T] = item["y"]
@@ -105,6 +115,8 @@ def collate_rounds(batch: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tens
         "X_edge": xe,
         "X_edge_raw": xe_raw,
         "X_global": xg,
+        "map_pos": map_pos,
+        "map_id": map_id,
         "is_alive": is_alive,
         "time_since_death": tsd,
         "y": y,
