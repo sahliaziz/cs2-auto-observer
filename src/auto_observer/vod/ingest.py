@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -81,6 +82,10 @@ def download_vod_slice(
         "-o",
         str(dest),
     ]
+    for rt in ("deno", "node", "bun"):
+        if shutil.which(rt):
+            cmd.extend(["--js-runtimes", rt])
+            break
     if manifest.vod_start_sec is not None or manifest.vod_end_sec is not None:
         start_s = _fmt_hhmmss(manifest.vod_start_sec or 0.0)
         end_s = _fmt_hhmmss(manifest.vod_end_sec) if manifest.vod_end_sec is not None else "inf"
