@@ -101,6 +101,19 @@ def download_vod_slice(
         # yt-dlp occasionally appends format suffix if container differed
         matches = sorted(out_root.glob(f"{manifest.match_id}.*"))
         if matches:
-            return matches[0]
-        raise FileNotFoundError(f"yt-dlp finished but expected output not found at {dest}")
+            dest = matches[0]
+        else:
+            raise FileNotFoundError(f"yt-dlp finished but expected output not found at {dest}")
+
+    # Verify container integrity (catches truncated ffmpeg --download-sections files missing moov atom)
+    from auto_observer.vod.frames import probe_video
+
+    try:
+        info = probe_video(dest)
+        if info.duration_sec <= 1.0:
+            raise RuntimeError(f"Downloaded VOD duration too short ({info.duration_sec:.2f}s)")
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"Downloaded VOD {dest} failed ffprobe integrity check: {exc}") from exc
+
     return dest
