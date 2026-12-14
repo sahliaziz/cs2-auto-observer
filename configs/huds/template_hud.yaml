@@ -1,0 +1,80 @@
+# Generic / Template Broadcast HUD Profile (copy and calibrate for BLAST, PGL, StarLadder, etc.)
+# Run: uv run auto-observer calibrate-hud <vod_path> configs/huds/<your_hud>.yaml --time-sec <t> --out <dir>
+
+name: template_hud
+reference_aspect: 1.777778
+side_swap_mode: fixed_teams
+
+top_bar:
+  presence_roi: [0.340, 0.005, 0.660, 0.070]
+  team_name_left: [0.350, 0.010, 0.435, 0.055]
+  team_name_right: [0.565, 0.010, 0.650, 0.055]
+  score_left: [0.438, 0.010, 0.472, 0.055]
+  score_right: [0.528, 0.010, 0.562, 0.055]
+  round_timer: [0.472, 0.010, 0.528, 0.055]
+  bomb_icon: [0.475, 0.010, 0.525, 0.058]
+
+observed_card:
+  presence_roi: [0.350, 0.850, 0.650, 0.970]
+  player_name: [0.390, 0.865, 0.580, 0.912]
+  health: [0.360, 0.915, 0.420, 0.960]
+
+sidebars:
+  left_slots:
+    - card_bbox: [0.005, 0.550, 0.180, 0.630]
+      highlight_roi: [0.005, 0.550, 0.020, 0.630]
+      name_roi: [0.040, 0.555, 0.148, 0.590]
+      hp_bar_roi: [0.010, 0.615, 0.175, 0.628]
+    - card_bbox: [0.005, 0.635, 0.180, 0.715]
+      highlight_roi: [0.005, 0.635, 0.020, 0.715]
+      name_roi: [0.040, 0.640, 0.148, 0.675]
+      hp_bar_roi: [0.010, 0.700, 0.175, 0.713]
+    - card_bbox: [0.005, 0.720, 0.180, 0.800]
+      highlight_roi: [0.005, 0.720, 0.020, 0.800]
+      name_roi: [0.040, 0.725, 0.148, 0.760]
+      hp_bar_roi: [0.010, 0.785, 0.175, 0.798]
+    - card_bbox: [0.005, 0.805, 0.180, 0.885]
+      highlight_roi: [0.005, 0.805, 0.020, 0.885]
+      name_roi: [0.040, 0.810, 0.148, 0.845]
+      hp_bar_roi: [0.010, 0.870, 0.175, 0.883]
+    - card_bbox: [0.005, 0.890, 0.180, 0.970]
+      highlight_roi: [0.005, 0.890, 0.020, 0.970]
+      name_roi: [0.040, 0.895, 0.148, 0.930]
+      hp_bar_roi: [0.010, 0.955, 0.175, 0.968]
+  right_slots:
+    - card_bbox: [0.820, 0.550, 0.995, 0.630]
+      highlight_roi: [0.980, 0.550, 0.995, 0.630]
+      name_roi: [0.852, 0.555, 0.960, 0.590]
+      hp_bar_roi: [0.825, 0.615, 0.990, 0.628]
+    - card_bbox: [0.820, 0.635, 0.995, 0.715]
+      highlight_roi: [0.980, 0.635, 0.995, 0.715]
+      name_roi: [0.852, 0.640, 0.960, 0.675]
+      hp_bar_roi: [0.825, 0.700, 0.990, 0.713]
+    - card_bbox: [0.820, 0.720, 0.995, 0.800]
+      highlight_roi: [0.980, 0.720, 0.995, 0.800]
+      name_roi: [0.852, 0.725, 0.960, 0.760]
+      hp_bar_roi: [0.825, 0.785, 0.990, 0.798]
+    - card_bbox: [0.820, 0.805, 0.995, 0.885]
+      highlight_roi: [0.980, 0.805, 0.995, 0.885]
+      name_roi: [0.852, 0.810, 0.960, 0.845]
+      hp_bar_roi: [0.825, 0.870, 0.990, 0.883]
+    - card_bbox: [0.820, 0.890, 0.995, 0.970]
+      highlight_roi: [0.980, 0.890, 0.995, 0.970]
+      name_roi: [0.852, 0.895, 0.960, 0.930]
+      hp_bar_roi: [0.825, 0.955, 0.990, 0.968]
+
+replay_guard:
+  banner_rois:
+    - [0.015, 0.015, 0.160, 0.085]
+    - [0.840, 0.015, 0.985, 0.085]
+  keywords: ["REPLAY", "INSTANT", "HIGHLIGHT", "PAUSE", "TIMEOUT"]
+
+thresholds:
+  top_bar_min_std: 18.0
+  slot_highlight_margin: 18.0
+  slot_highlight_min_val: 110.0
+  alive_hp_min_val: 55.0
+  alive_hp_min_sat: 35.0
+  ocr_change_thresh: 4.5
+  name_match_min_score: 68.0
+  bomb_red_ratio: 0.18

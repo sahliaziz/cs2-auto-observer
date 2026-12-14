@@ -1,0 +1,17 @@
+# Example match manifest pairing a local CS2 `.dem` file with its broadcast VOD.
+# Replace `vod_url` (or `vod_path`) and optional start/end timestamps (in seconds) for Map 1,
+# then run:
+#   uv run auto-observer fetch-vod data/manifests/example_furia_vs_falcons_m1_mirage.yaml
+#   uv run auto-observer calibrate-hud data/raw/vods/furia_vs_falcons_m1_mirage.mp4 configs/huds/esl_2026.yaml --time-sec 120 --out data/calibration/esl
+#   uv run auto-observer align-match data/manifests/example_furia_vs_falcons_m1_mirage.yaml --out data/aligned/furia_vs_falcons_m1_mirage
+
+match_id: furia_vs_falcons_m1_mirage
+demo_path: iem-cologne-major-2026-furia-vs-falcons-bo5/furia-vs-falcons-m1-mirage.dem
+hud_profile: configs/huds/esl_2026.yaml
+
+# Set either a local video file (`vod_path`) OR a YouTube/Twitch URL (`vod_url`):
+vod_path: null
+vod_url: "https://www.youtube.com/watch?v=REPLACE_WITH_VOD_ID"
+vod_start_sec: null
+vod_end_sec: null
+max_height: 720

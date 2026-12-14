@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Raw demos, VODs, caches, and derived data/models are large and untrusted; never commit them.
+data/
+runs/
+*.dem
+*.mp4
+*.mkv
+*.webm
+*.part
+*.parquet
+*.npz
+*.pt
+*.pkl

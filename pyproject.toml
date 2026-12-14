@@ -1,0 +1,57 @@
+[project]
+name = "auto-observer"
+version = "0.2.0"
+description = "Learn CS2 human observer POV choices from aligned broadcast VODs and HLTV demos"
+readme = "README.md"
+authors = [
+    { name = "Aziz", email = "mohamed-aziz.sahli@utoulouse.fr" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "awpy>=3.1.1",
+    "demoparser2>=0.42.1",
+    "lightgbm>=4.6.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.4.0",
+    "onnxruntime>=1.23.0",
+    "opencv-python-headless>=4.13.0",
+    "polars>=2.1.0",
+    "pyarrow>=23.0.0",
+    "pyyaml>=6.0.2",
+    "rapidfuzz>=3.14.0",
+    "rapidocr>=3.0.0",
+    "rich>=15.0.0",
+    "scikit-learn>=1.7.0",
+    "scipy>=1.16.0",
+    "torch>=2.9.0",
+    "typer>=0.28.0",
+    "yt-dlp>=2026.1.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.0",
+]
+
+[project.scripts]
+auto-observer = "auto_observer.cli:app"
+
+[[tool.uv.index]]
+name = "nvidia"
+url = "https://pypi.nvidia.com"
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu132" }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

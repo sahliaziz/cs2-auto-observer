@@ -1,0 +1,84 @@
+# ESL / IEM Cologne Major 2026 Broadcast HUD Profile (16:9 normalized coordinates [x1, y1, x2, y2])
+# Verified pixel-accurately on 854x480 (480p) IEM Cologne Major 2026 broadcast frames.
+
+name: esl_2026
+reference_aspect: 1.777778
+side_swap_mode: fixed_teams
+
+top_bar:
+  presence_roi: [0.395, 0.015, 0.605, 0.125]
+  team_name_left: [0.396, 0.018, 0.492, 0.052]
+  team_name_right: [0.508, 0.018, 0.604, 0.052]
+  score_left: [0.448, 0.056, 0.480, 0.118]
+  score_right: [0.520, 0.056, 0.552, 0.118]
+  round_timer: [0.482, 0.082, 0.518, 0.118]
+  bomb_icon: [0.482, 0.060, 0.518, 0.118]
+
+observed_card:
+  # Solid opaque team-colored bottom bar (absent completely in free-cam / replays)
+  presence_roi: [0.422, 0.950, 0.578, 0.986]
+  player_name: [0.422, 0.950, 0.535, 0.986]
+  health: [0.545, 0.950, 0.578, 0.986]
+
+sidebars:
+  # 5 left player cards (exact 38px vertical pitch on 480p: y=[290..326] .. [442..478])
+  left_slots:
+    - card_bbox: [0.008, 0.604, 0.168, 0.679]
+      highlight_roi: [0.008, 0.604, 0.168, 0.679]
+      name_roi: [0.016, 0.606, 0.072, 0.635]
+      hp_bar_roi: [0.018, 0.610, 0.164, 0.674]
+    - card_bbox: [0.008, 0.683, 0.168, 0.758]
+      highlight_roi: [0.008, 0.683, 0.168, 0.758]
+      name_roi: [0.016, 0.685, 0.072, 0.714]
+      hp_bar_roi: [0.018, 0.689, 0.164, 0.753]
+    - card_bbox: [0.008, 0.763, 0.168, 0.838]
+      highlight_roi: [0.008, 0.763, 0.168, 0.838]
+      name_roi: [0.016, 0.765, 0.072, 0.794]
+      hp_bar_roi: [0.018, 0.769, 0.164, 0.833]
+    - card_bbox: [0.008, 0.842, 0.168, 0.917]
+      highlight_roi: [0.008, 0.842, 0.168, 0.917]
+      name_roi: [0.016, 0.844, 0.072, 0.873]
+      hp_bar_roi: [0.018, 0.848, 0.164, 0.912]
+    - card_bbox: [0.008, 0.921, 0.168, 0.996]
+      highlight_roi: [0.008, 0.921, 0.168, 0.996]
+      name_roi: [0.016, 0.923, 0.072, 0.952]
+      hp_bar_roi: [0.018, 0.927, 0.164, 0.991]
+
+  # 5 right player cards (exact horizontal mirror of left_slots)
+  right_slots:
+    - card_bbox: [0.832, 0.604, 0.992, 0.679]
+      highlight_roi: [0.832, 0.604, 0.992, 0.679]
+      name_roi: [0.920, 0.606, 0.983, 0.635]
+      hp_bar_roi: [0.836, 0.610, 0.982, 0.674]
+    - card_bbox: [0.832, 0.683, 0.992, 0.758]
+      highlight_roi: [0.832, 0.683, 0.992, 0.758]
+      name_roi: [0.920, 0.685, 0.983, 0.714]
+      hp_bar_roi: [0.836, 0.689, 0.982, 0.753]
+    - card_bbox: [0.832, 0.763, 0.992, 0.838]
+      highlight_roi: [0.832, 0.763, 0.992, 0.838]
+      name_roi: [0.920, 0.765, 0.983, 0.794]
+      hp_bar_roi: [0.836, 0.769, 0.982, 0.833]
+    - card_bbox: [0.832, 0.842, 0.992, 0.917]
+      highlight_roi: [0.832, 0.842, 0.992, 0.917]
+      name_roi: [0.920, 0.844, 0.983, 0.873]
+      hp_bar_roi: [0.836, 0.848, 0.982, 0.912]
+    - card_bbox: [0.832, 0.921, 0.992, 0.996]
+      highlight_roi: [0.832, 0.921, 0.992, 0.996]
+      name_roi: [0.920, 0.923, 0.983, 0.952]
+      hp_bar_roi: [0.836, 0.927, 0.982, 0.991]
+
+replay_guard:
+  # Clean area directly below the top scoreboard (avoids top-left map veto & top-right sponsor)
+  banner_rois:
+    - [0.400, 0.132, 0.600, 0.195]
+  keywords: ["REPLAY", "INSTANT", "HIGHLIGHT", "PAUSE", "TIMEOUT"]
+
+thresholds:
+  top_bar_min_std: 22.0
+  slot_highlight_margin: 14.0
+  slot_highlight_min_val: 115.0
+  alive_hp_min_val: 55.0
+  alive_hp_min_sat: 35.0
+  ocr_change_thresh: 5.5
+  name_match_min_score: 68.0
+  bomb_red_ratio: 0.18

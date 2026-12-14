@@ -1,0 +1,47 @@
+# Default training & decoding configuration (tuned for RTX 3050 4 GiB VRAM, scales cleanly to 50+ maps)
+
+sampling:
+  sample_every_ticks: 16   # 4 Hz on 64-tick demos (250 ms/step)
+  tick_rate: 64.0
+
+model:
+  d_model: 128
+  n_heads: 4
+  n_blocks: 2
+  dropout: 0.15
+  # Strictly causal by default (0 = real-time / live human observer conditions).
+  # Set > 0 (e.g. 4 = 1.0s) only for offline lookahead ablations.
+  lookahead_steps: 0
+
+training:
+  seed: 42
+  epochs: 30
+  batch_size: 8            # full rounds per batch (~1.2 GiB VRAM in bf16/fp16)
+  lr: 1.0e-3
+  weight_decay: 1.0e-2
+  grad_clip: 1.0
+  use_amp: true
+  intrinsic_loss_weight: 0.5
+  switch_loss_weight: 8.0
+  # Anti-collapse schedule: corrupt y_{t-1} early, ramp closed-loop rollout mid-training
+  corrupt_prev_prob: 0.15
+  scheduled_sampling_start_epoch: 5
+  scheduled_sampling_max_prob: 0.50
+  permute_slots: true
+  early_stop_patience: 8
+
+decoding:
+  # Stickiness multiplier tuned on validation split to match pro cadence (~12-20 switches/min)
+  stay_scale_grid: [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+  min_dwell_steps: 3       # 0.75s soft guard (always overridden on death)
+  target_switches_per_min: [10.0, 22.0]
+
+lgbm:
+  n_estimators: 500
+  learning_rate: 0.04
+  num_leaves: 31
+  min_child_samples: 40
+  subsample: 0.8
+  colsample_bytree: 0.8
+  switch_loss_weight: 8.0
+  corrupt_prev_prob: 0.20
