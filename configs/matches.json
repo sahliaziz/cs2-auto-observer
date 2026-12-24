@@ -1,0 +1,27 @@
+{
+  "series": [
+    {
+      "archive_name": "iem-cologne-major-2026-furia-vs-falcons-bo5",
+      "demo_url": null,
+      "vod_url": "https://www.youtube.com/watch?v=p6U28DEBn8A",
+      "max_height": 480,
+      "maps": [
+        {
+          "name": "furia-vs-falcons-m1-mirage",
+          "vod_start_sec": 570,
+          "vod_end_sec": 3340
+        },
+        {
+          "name": "furia-vs-falcons-m2-anubis",
+          "vod_start_sec": 3300,
+          "vod_end_sec": 6460
+        },
+        {
+          "name": "furia-vs-falcons-m3-inferno",
+          "vod_start_sec": 6430,
+          "vod_end_sec": 9845
+        }
+      ]
+    }
+  ]
+}
