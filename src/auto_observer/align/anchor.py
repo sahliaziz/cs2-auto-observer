@@ -157,7 +157,7 @@ def anchor_rounds(
         if scan.round_num_ocr is not None:
             rn_ocr = scan.round_num_ocr
             exact_rn = live_mask & (rn_ocr == rnum) & (scan.timestamps >= min_next_t)
-            if int(exact_rn.sum()) >= 5:
+            if int(exact_rn.sum()) >= 3:
                 # Direct "ROUND N" label match — never bleed into neighboring rounds via score fallback
                 match_mask = exact_rn
             else:

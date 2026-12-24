@@ -64,6 +64,7 @@ def iter_video_frames(
     start_sec: float | None = None,
     end_sec: float | None = None,
     target_width: int | None = 1280,
+    skip_non_ref: bool = False,
 ) -> Iterator[tuple[float, np.ndarray]]:
     """Stream `(t_vod_sec, frame_bgr)` at constant `fps` using FFmpeg rawvideo piping."""
     info = probe_video(vod_path)
@@ -74,6 +75,8 @@ def iter_video_frames(
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
     if t0 > 0.0:
         cmd.extend(["-ss", f"{t0:.3f}"])
+    if skip_non_ref:
+        cmd.extend(["-skip_frame", "noref"])
     cmd.extend(["-i", str(vod_path)])
     if end_sec is not None and end_sec > t0:
         cmd.extend(["-t", f"{end_sec - t0:.3f}"])

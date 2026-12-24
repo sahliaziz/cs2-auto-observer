@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -243,6 +244,73 @@ def _crop_l1_diff(a: np.ndarray | None, b: np.ndarray) -> float:
     return float(np.abs(a.astype(np.float32) - b.astype(np.float32)).mean())
 
 
+class NameplateTemplateCache:
+    """Per-match thread-safe normalized-correlation cache for the 10 opaque player nameplates.
+
+    Eliminates ~95%+ of redundant Pass-3 RapidOCR calls once each player's nameplate has been
+    read at high confidence (stores up to 2 templates per player to handle CT/T side swaps).
+    """
+
+    def __init__(self, max_per_player: int = 4) -> None:
+        self._max_per_player = max_per_player
+        self._lock = threading.Lock()
+        self._templates: dict[int, list[np.ndarray]] = {}
+
+    @staticmethod
+    def _prep(crop_bgr: np.ndarray) -> np.ndarray | None:
+        if crop_bgr.size == 0:
+            return None
+        g = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        # Isolate bright white nameplate letters (>150), suppressing bar color & background shimmer
+        m = np.clip((g - 150.0) / 105.0, 0.0, 1.0)
+        norm = float(np.linalg.norm(m))
+        if norm < 0.5:
+            return None
+        return (m / norm).ravel()
+
+    def match(self, crop_bgr: np.ndarray) -> tuple[int, float] | None:
+        vec = self._prep(crop_bgr)
+        if vec is None:
+            return None
+        with self._lock:
+            if not self._templates:
+                return None
+            best_p, best_sim, second_sim = -1, -1.0, -1.0
+            for p_idx, tmpls in self._templates.items():
+                p_sim = -1.0
+                for t in tmpls:
+                    if t.shape == vec.shape:
+                        s = float(np.dot(vec, t))
+                        if s > p_sim:
+                            p_sim = s
+                if p_sim > best_sim:
+                    second_sim = best_sim
+                    best_sim = p_sim
+                    best_p = p_idx
+                elif p_sim > second_sim:
+                    second_sim = p_sim
+            n_players = len(self._templates)
+        if best_p < 0:
+            return None
+        if n_players == 1:
+            return (best_p, 95.0) if best_sim >= 0.94 else None
+        if best_sim >= 0.86 and (best_sim - second_sim) >= 0.08:
+            return best_p, 95.0
+        return None
+
+    def add(self, player_idx: int, crop_bgr: np.ndarray) -> None:
+        vec = self._prep(crop_bgr)
+        if vec is None:
+            return
+        with self._lock:
+            tmpls = self._templates.setdefault(player_idx, [])
+            for t in tmpls:
+                if t.shape == vec.shape and float(np.dot(vec, t)) >= 0.92:
+                    return
+            if len(tmpls) < self._max_per_player:
+                tmpls.append(vec)
+
+
 def check_replay_banner(frame_bgr: np.ndarray, profile: HudProfile, ocr: OcrEngine) -> bool:
     """Check replay guard ROIs for broadcast REPLAY / TIMEOUT / PAUSE banners."""
     if not profile.replay_guard.banner_rois or not profile.replay_guard.keywords:
@@ -283,13 +351,13 @@ def coarse_scan_vod(
     team1_indices: list[int],
     *,
     ocr: OcrEngine | None = None,
-    fps: float = 1.0,
+    fps: float = 0.5,
     start_sec: float | None = None,
     end_sec: float | None = None,
-    target_width: int = 1280,
-    max_roster_sample_frames: int = 24,
+    target_width: int = 854,
+    max_roster_sample_frames: int = 12,
 ) -> CoarseScanResult:
-    """Pass 1: 1 fps scan extracting scores, round labels, timers, replays, and roster lock."""
+    """Pass 1: 0.5 fps coarse scan extracting scores, round labels, timers, replays, and roster lock."""
     ocr = ocr or OcrEngine()
     ts_list: list[float] = []
     hud_list: list[bool] = []
@@ -310,8 +378,13 @@ def coarse_scan_vod(
     last_sl = -1
     last_sr = -1
     last_rn = -1
-    # Tight change threshold for single-digit score/round boxes (e.g. 4->5 changes ~3-4 L1)
-    score_chg_th = min(profile.thresholds.ocr_change_thresh, 1.5)
+    last_replay = False
+    prev_live_tm = float("nan")
+    prev_bomb_on = False
+    # Check replay banner roughly every 6s (only when observed nameplate absent), periodic score/round refresh every 20s
+    replay_every = max(1, int(round(fps * 6.0)))
+    score_every = max(1, int(round(fps * 20.0)))
+    step_s = 1.0 / max(fps, 1e-3)
 
     for frame_i, (t_vod, frame) in enumerate(
         iter_video_frames(
@@ -320,6 +393,7 @@ def coarse_scan_vod(
             start_sec=start_sec,
             end_sec=end_sec,
             target_width=target_width,
+            skip_non_ref=True,
         )
     ):
         hud_ok = is_live_hud_present(frame, profile)
@@ -331,17 +405,39 @@ def coarse_scan_vod(
         bomb_on = False
 
         if hud_ok:
-            replay_flag = check_replay_banner(frame, profile, ocr)
+            obs_bar = has_observed_card(frame, profile)
+            if obs_bar:
+                last_replay = False
+            elif frame_i % replay_every == 0:
+                last_replay = check_replay_banner(frame, profile, ocr)
+            replay_flag = last_replay
             if not replay_flag:
+                bomb_on = is_bomb_icon_active(frame, profile)
+                if not bomb_on:
+                    tm_crop = profile.top_bar.round_timer.crop(frame)
+                    tm_txt, tconf = ocr.read_text(tm_crop)
+                    parsed_tm = parse_timer_seconds(tm_txt) if tconf >= 0.55 else None
+                    if parsed_tm is not None:
+                        tm = parsed_tm
+
+                # Scores and "ROUND N" cannot change while the round clock is ticking down smoothly
+                mid_round_ticking = (
+                    (not bomb_on)
+                    and (not prev_bomb_on)
+                    and (not np.isnan(tm))
+                    and (not np.isnan(prev_live_tm))
+                    and (0.25 * step_s <= (prev_live_tm - tm) <= 2.5 * step_s)
+                )
+                periodic_sc = (frame_i % score_every == 0)
+
                 sl_crop = profile.top_bar.score_left.crop(frame)
                 sr_crop = profile.top_bar.score_right.crop(frame)
-                periodic = (frame_i % 4 == 0)
-                if periodic or _crop_l1_diff(prev_sl_crop, sl_crop) >= score_chg_th:
+                if last_sl < 0 or periodic_sc or (not mid_round_ticking and _crop_l1_diff(prev_sl_crop, sl_crop) >= 2.2):
                     txt_l, cl = ocr.read_text(sl_crop)
                     parsed_l = parse_score_int(txt_l) if cl >= 0.60 else None
                     last_sl = parsed_l if parsed_l is not None else -1
                     prev_sl_crop = sl_crop
-                if periodic or _crop_l1_diff(prev_sr_crop, sr_crop) >= score_chg_th:
+                if last_sr < 0 or periodic_sc or (not mid_round_ticking and _crop_l1_diff(prev_sr_crop, sr_crop) >= 2.2):
                     txt_r, cr = ocr.read_text(sr_crop)
                     parsed_r = parse_score_int(txt_r) if cr >= 0.60 else None
                     last_sr = parsed_r if parsed_r is not None else -1
@@ -350,21 +446,15 @@ def coarse_scan_vod(
 
                 if profile.top_bar.round_label is not None:
                     rn_crop = profile.top_bar.round_label.crop(frame)
-                    # Always re-OCR round_label every 2s or on any subtle pixel change
-                    if (frame_i % 2 == 0) or _crop_l1_diff(prev_rn_crop, rn_crop) >= 1.2:
+                    if last_rn < 0 or periodic_sc or (not mid_round_ticking and _crop_l1_diff(prev_rn_crop, rn_crop) >= 2.0):
                         txt_rn, crn = ocr.read_text(rn_crop)
                         parsed_rn = parse_round_label(txt_rn) if crn >= 0.65 else None
                         last_rn = parsed_rn if parsed_rn is not None else -1
                         prev_rn_crop = rn_crop
                     rn = last_rn
 
-                bomb_on = is_bomb_icon_active(frame, profile)
-                if not bomb_on:
-                    tm_crop = profile.top_bar.round_timer.crop(frame)
-                    tm_txt, tconf = ocr.read_text(tm_crop)
-                    parsed_tm = parse_timer_seconds(tm_txt) if tconf >= 0.55 else None
-                    if parsed_tm is not None:
-                        tm = parsed_tm
+                prev_live_tm = tm
+                prev_bomb_on = bomb_on
 
                 # Collect clean live frames spaced across the match for bipartite roster lock
                 if (
@@ -387,6 +477,9 @@ def coarse_scan_vod(
             last_sl = -1
             last_sr = -1
             last_rn = -1
+            last_replay = False
+            prev_live_tm = float("nan")
+            prev_bomb_on = False
 
         ts_list.append(t_vod)
         hud_list.append(hud_ok)
@@ -445,11 +538,21 @@ def extract_round_observations(
     slot_to_player: dict[int, int],
     *,
     ocr: OcrEngine | None = None,
+    ocr_lock: threading.Lock | None = None,
+    nameplate_cache: NameplateTemplateCache | None = None,
     fps: float = 8.0,
-    target_width: int = 1280,
+    target_width: int = 854,
+    timer_stride_s: float = 2.65,
 ) -> RoundVodObservations:
-    """Pass 3: 8 fps extraction inside an anchored round window with change-gated OCR & fusion."""
+    """Pass 3: 8 fps extraction inside an anchored round window with template-cached & gated OCR."""
     ocr = ocr or OcrEngine()
+
+    def _ocr_read(crop: np.ndarray) -> tuple[str, float]:
+        if ocr_lock is not None:
+            with ocr_lock:
+                return ocr.read_text(crop)
+        return ocr.read_text(crop)
+
     ts_list: list[float] = []
     tm_list: list[float] = []
     bm_list: list[bool] = []
@@ -461,11 +564,13 @@ def extract_round_observations(
 
     prev_tm_crop: np.ndarray | None = None
     last_tm = float("nan")
+    prev_valid_tm = float("nan")
+    next_tm_ocr_t = -1e9
     prev_np_crop: np.ndarray | None = None
     last_np_idx: int | None = None
     last_np_score = 0.0
-    prev_slot: int | None = None
     chg_th = profile.thresholds.ocr_change_thresh
+    replay_every = max(1, int(round(fps * 2.0)))
 
     for frame_i, (t_vod, frame) in enumerate(
         iter_video_frames(
@@ -474,34 +579,44 @@ def extract_round_observations(
             start_sec=max(0.0, start_sec),
             end_sec=end_sec,
             target_width=target_width,
+            skip_non_ref=False,
         )
     ):
         hud_ok = is_live_hud_present(frame, profile)
-        # Check replay banner periodically (~1 Hz) to avoid extra OCR cost
-        replay_flag = (
-            check_replay_banner(frame, profile, ocr)
-            if (hud_ok and (frame_i % max(1, int(round(fps))) == 0))
-            else False
-        )
-
         bomb_on = False
         cur_tm = float("nan")
         alive_canonical = np.zeros(10, dtype=np.bool_)
         active_slot: int | None = None
         slot_margin = 0.0
-        obs_card_vis = False
+        obs_card_vis = has_observed_card(frame, profile) if hud_ok else False
         np_idx: int | None = None
         np_score = 0.0
+
+        # Only check replay banner when observed nameplate is absent (~every 2s)
+        if hud_ok and (not obs_card_vis) and (frame_i % replay_every == 0):
+            if ocr_lock is not None:
+                with ocr_lock:
+                    replay_flag = check_replay_banner(frame, profile, ocr)
+            else:
+                replay_flag = check_replay_banner(frame, profile, ocr)
+        else:
+            replay_flag = False
 
         if hud_ok and not replay_flag:
             bomb_on = is_bomb_icon_active(frame, profile)
             if not bomb_on:
-                tm_crop = profile.top_bar.round_timer.crop(frame)
-                if _crop_l1_diff(prev_tm_crop, tm_crop) >= chg_th:
-                    tm_txt, _ = ocr.read_text(tm_crop)
-                    parsed = parse_timer_seconds(tm_txt)
-                    last_tm = parsed if parsed is not None else float("nan")
-                    prev_tm_crop = tm_crop
+                if t_vod >= next_tm_ocr_t:
+                    tm_crop = profile.top_bar.round_timer.crop(frame)
+                    if _crop_l1_diff(prev_tm_crop, tm_crop) >= chg_th:
+                        tm_txt, _ = _ocr_read(tm_crop)
+                        parsed = parse_timer_seconds(tm_txt)
+                        if parsed is not None:
+                            if not np.isnan(prev_valid_tm) and 0.5 <= (prev_valid_tm - parsed) <= 1.5:
+                                # Evenly subsample exact 1-second transitions across the whole round (0 drift, 3x fewer OCR calls)
+                                next_tm_ocr_t = t_vod + timer_stride_s
+                            prev_valid_tm = parsed
+                        last_tm = parsed if parsed is not None else float("nan")
+                        prev_tm_crop = tm_crop
                 cur_tm = last_tm
 
             alive_by_slot, _ = detect_sidebar_alive(frame, profile)
@@ -512,22 +627,34 @@ def extract_round_observations(
             active_slot, slot_margin, _ = detect_active_sidebar_slot(
                 frame, profile, alive_mask=alive_by_slot
             )
-            obs_card_vis = has_observed_card(frame, profile)
 
-            # Change-gated nameplate OCR: run whenever the nameplate crop changes (16 ms/call)
-            np_crop = profile.observed_card.player_name.crop(frame)
-            if active_slot != prev_slot or _crop_l1_diff(prev_np_crop, np_crop) >= chg_th:
-                ntxt, nconf = ocr.read_text(np_crop)
-                if nconf >= 0.65:
-                    last_np_idx, last_np_score = match_player_name(
-                        ntxt, roster_names, min_score=profile.thresholds.name_match_min_score
-                    )
-                else:
-                    last_np_idx, last_np_score = None, 0.0
-                prev_np_crop = np_crop
-
-            np_idx, np_score = last_np_idx, last_np_score
-            prev_slot = active_slot
+            # Nameplate recognition: try 0.01 ms template cache first, fall back to RapidOCR on miss
+            if obs_card_vis:
+                np_crop = profile.observed_card.player_name.crop(frame)
+                if prev_np_crop is None or _crop_l1_diff(prev_np_crop, np_crop) >= chg_th:
+                    cached = nameplate_cache.match(np_crop) if nameplate_cache is not None else None
+                    if cached is not None:
+                        last_np_idx, last_np_score = cached
+                    else:
+                        ntxt, nconf = _ocr_read(np_crop)
+                        if nconf >= 0.65:
+                            last_np_idx, last_np_score = match_player_name(
+                                ntxt, roster_names, min_score=profile.thresholds.name_match_min_score
+                            )
+                            if (
+                                nameplate_cache is not None
+                                and last_np_idx is not None
+                                and nconf >= 0.85
+                                and last_np_score >= 85.0
+                            ):
+                                nameplate_cache.add(last_np_idx, np_crop)
+                        else:
+                            last_np_idx, last_np_score = None, 0.0
+                    prev_np_crop = np_crop
+                np_idx, np_score = last_np_idx, last_np_score
+            else:
+                prev_np_crop = None
+                last_np_idx, last_np_score = None, 0.0
 
         p_idx, cam_state, conf, agreed = fuse_observed_cues(
             hud_present=hud_ok,

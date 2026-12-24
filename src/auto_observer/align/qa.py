@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -14,6 +17,7 @@ from auto_observer.align.anchor import anchor_rounds
 from auto_observer.align.sync import AlignedRound, sync_round_observations
 from auto_observer.demo.parser import ParsedDemo, parse_demo
 from auto_observer.vod.extract import (
+    NameplateTemplateCache,
     RoundVodObservations,
     coarse_scan_vod,
     extract_round_observations,
@@ -238,9 +242,10 @@ def align_match_vod_to_demo(
     out_dir: Path | str,
     *,
     vod_download_dir: Path | str = Path("data/raw/vods"),
-    coarse_fps: float = 1.0,
+    coarse_fps: float = 0.5,
     fine_fps: float = 8.0,
-    target_width: int = 1280,
+    target_width: int = 854,
+    num_workers: int | None = None,
     save_all_qa_plots: bool = False,
     parsed_demo: ParsedDemo | None = None,
 ) -> dict:
@@ -290,8 +295,34 @@ def align_match_vod_to_demo(
     interval_rows: list[dict] = []
     qa_reports: list[RoundQAReport] = []
 
-    # Pass 3 & 4: 8 fps extraction + sub-second per-round sync + QA
-    for anc in anchors:
+    # Pass 3 & 4: 8 fps extraction (parallel FFmpeg + shared locked OCR + nameplate template cache)
+    workers = num_workers if num_workers is not None else min(4, max(1, os.cpu_count() or 2))
+    ocr_lock = threading.Lock()
+    np_cache = NameplateTemplateCache(max_per_player=4)
+
+    def _extract_one(anc):
+        return extract_round_observations(
+            vod_path,
+            round_num=anc.round_num,
+            start_sec=anc.vod_window_start,
+            end_sec=anc.vod_window_end,
+            profile=profile,
+            roster_names=parsed.roster.names,
+            slot_to_player=scan.slot_to_player,
+            ocr=ocr,
+            ocr_lock=ocr_lock if workers > 1 else None,
+            nameplate_cache=np_cache,
+            fps=fine_fps,
+            target_width=target_width,
+        )
+
+    if workers > 1 and len(anchors) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            obs_list = list(ex.map(_extract_one, anchors))
+    else:
+        obs_list = [_extract_one(anc) for anc in anchors]
+
+    for anc, obs in zip(anchors, obs_list):
         r_row = rounds_by_num[anc.round_num]
         freeze_end = int(r_row["freeze_end_tick"])
         end_tick = int(r_row["end_tick"])
@@ -314,19 +345,6 @@ def align_match_vod_to_demo(
             & (~pl.col("event").str.contains("begin|abort"))
         )
         bomb_plant_tick = int(r_bomb["tick"][0]) if r_bomb.height > 0 else -1
-
-        obs = extract_round_observations(
-            vod_path,
-            round_num=anc.round_num,
-            start_sec=anc.vod_window_start,
-            end_sec=anc.vod_window_end,
-            profile=profile,
-            roster_names=parsed.roster.names,
-            slot_to_player=scan.slot_to_player,
-            ocr=ocr,
-            fps=fine_fps,
-            target_width=target_width,
-        )
 
         aligned = sync_round_observations(
             obs,
