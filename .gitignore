@@ -3,11 +3,28 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+dist/
+build/
 
-# Raw demos, VODs, caches, and derived data/models are large and untrusted; never commit them.
+# Secrets, cookies, and local environment files — never commit!
+*cookies*.txt
+cookies.txt
+.env
+.env.*
+*.pem
+*.key
+
+# Local notebook workspaces, raw demos/VODs/archives, caches, and derived outputs
 data/
 runs/
+auto_observer_work/
 *.dem
+*.rar
+*.zip
+*.7z
+*.tar.gz
 *.mp4
 *.mkv
 *.webm
@@ -16,3 +33,6 @@ runs/
 *.npz
 *.pt
 *.pkl
+*.log
+.DS_Store
+Thumbs.db

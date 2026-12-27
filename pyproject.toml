@@ -4,12 +4,13 @@ version = "0.2.0"
 description = "Learn CS2 human observer POV choices from aligned broadcast VODs and HLTV demos"
 readme = "README.md"
 authors = [
-    { name = "Aziz", email = "mohamed-aziz.sahli@utoulouse.fr" }
+    { name = "Aziz" }
 ]
 requires-python = ">=3.14"
 dependencies = [
     "awpy>=3.1.1",
     "demoparser2>=0.42.1",
+    "ipykernel>=7.4.0",
     "lightgbm>=4.6.0",
     "matplotlib>=3.11.2",
     "numpy>=2.4.0",

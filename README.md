@@ -1,55 +1,156 @@
 # auto-observer
 
-Learn how human Counter-Strike 2 observers choose what to show by aligning broadcast VODs to HLTV/GOTV demos, extracting map-agnostic 4 Hz spatio-temporal features, and training factorized observer models (LightGBM + `ST-ObsNet`).
+Learn how professional Counter-Strike 2 human observers choose which player POV to broadcast by aligning tournament VODs to HLTV/GOTV `.dem` files, extracting strictly causal 4 Hz spatio-temporal game features, and training factorized observer models (`ST-ObsNet` and LightGBM).
 
-**Scope:** dataset creation, model training, and offline closed-loop evaluation/visualization only. No live observing, no client automation, no demo playback integration.
+> **Scope:** Offline dataset creation, model training, and closed-loop evaluation/visualization only. No live observing, no game-client automation, and no demo-playback hooks.
+
+---
+
+## Why VOD-to-Demo Alignment?
+
+Standard HLTV/GOTV `.dem` files only record Valve's server auto-director (`hltv_chase` / `hltv_fixed`), **not** the human tournament observer's camera choices. To obtain ground-truth pro observer labels, this pipeline extracts the observed player and round state from broadcast VODs, aligns each round independently to its exact demo ticks, gates every round with automated QA checks, and joins the resulting tick intervals with full 64-tick-aggregated demo features.
+
+---
 
 ## Architecture Overview
 
-1. **VOD Processing & Per-Round Alignment (`vod/`, `align/`):**
-   - Declarative, resolution-independent YAML HUD profiles ([configs/huds/esl_2026.yaml](configs/huds/esl_2026.yaml), [configs/huds/template_hud.yaml](configs/huds/template_hud.yaml)).
-   - Half-level Hungarian bipartite roster lock + dual-cue observed-player fusion (sidebar active-slot highlight + change-gated RapidOCR bottom nameplate).
-   - Independent per-round sync (1 fps coarse score/timer anchoring + 8 fps Timer RANSAC & 10-player death-step cross-correlation) with automated QA gating (`alive_consistency`, `timer_rmse_ms`, `timer_vs_death_lag_ms`).
-   - Labels stored as resolution-independent demo-tick intervals (`labels.parquet`) preserving `in_eye`, `free_cam`, and `non_live`.
-2. **Demo Feature Engine (`demo/`, `features/`):**
-   - Canonical **4 Hz grid (`every=16` ticks = 250 ms)** with **full 64-tick causal event aggregations** (`kills`, `damages`, `shots`, `blinds`, `bomb`, `grenades`).
-   - Map-agnostic spatial/tactical signals via `awpy 3.1.1` `VisibilityChecker` (raycast + active-smoke sphere occlusion + 0.5s/1.0s velocity-extrapolated imminent peek LOS) and cached `NavMesh` shortest-path distances.
-3. **Models & Closed-Loop Decoding (`models/`, `train/`, `eval/`):**
-   - **Formulation:** Factorized state-conditioned 10-player scoring $s_t(i) = u_t(i) + \lambda_{\text{stay}} b_{\text{stay}}(i) + b_{\text{trans}}(y_{t-1} \to i)$ trained with dual loss + switch upweighting + scheduled sampling to prevent `y_{t-1}` copy collapse.
-   - **Tier 1:** Valve `hltv_chase` auto-director baseline + CS2 domain heuristic.
-   - **Tier 2:** Two-stage Factorized LightGBM ranker (`LGBMRanker`) with gain feature importances.
-   - **Tier 3:** `ST-ObsNet` (permutation-equivariant Edge-Biased Spatial Attention + strictly causal per-player GRU, with optional `lookahead_steps` ablation flag).
+1. **Fast 4-Pass VOD Processing & Per-Round Alignment (`src/auto_observer/vod/`, `src/auto_observer/align/`):**
+   - **Declarative HUD Profiles:** Resolution-independent 16:9 normalized YAML profiles ([configs/huds/esl_2026.yaml](configs/huds/esl_2026.yaml), [configs/huds/template_hud.yaml](configs/huds/template_hud.yaml)).
+   - **Pass 1–2 (Coarse Scan & Half-Level Roster Lock):** `0.5 fps` FFmpeg keyframe-skipping scan (`-skip_frame noref`) at 480p width (`854px`) with score/round-label anchoring and Hungarian bipartite matching to lock sidebar slots to demo players across halves.
+   - **Pass 3 (Fine Extraction & Sub-Second Sync):** Dual-cue observed-player fusion combining sidebar active-slot highlight with change-gated `RapidOCR` bottom nameplate readings accelerated by a bright-text `NameplateTemplateCache` (~4.3× fewer OCR calls overall), parallel FFmpeg round decoders sharing a thread-locked OCR engine, evenly strided full-round timer sampling (`timer_stride_s`), Timer RANSAC + 10-player death-step cross-correlation, and bomb-plant onset verification.
+   - **Pass 4 (Automated QA & Tick-Interval Labels):** Per-round gating (`passed` / `review` / `rejected`) via `alive_consistency_rate`, `timer_rmse_ms`, and `timer_vs_death_lag_ms`. Labels are stored as resolution-independent demo-tick intervals (`labels.parquet`) preserving `in_eye`, `free_cam`, and `non_live`.
 
-## Quick Start
+2. **Strictly Causal 4 Hz Demo Feature Engine (`src/auto_observer/demo/`, `src/auto_observer/features/`):**
+   - Canonical **4 Hz sampling grid (`sample_every_ticks=16` = 250 ms)** with **full 64-tick causal event aggregations** (`kills`, `damages`, `shots`, `blinds`, `bomb`, `grenades`).
+   - **63 player features**, **13 pairwise edge features**, **17 global round-state features**, and **9 observer-state features**.
+   - Map-agnostic spatial & tactical signals via `awpy 3.x` `VisibilityChecker` (3D raycasts + active smoke-sphere occlusion + 0.5 s / 1.0 s velocity-extrapolated imminent peek LOS) and cached `NavMesh` shortest-path distances.
 
-Requires [uv](https://docs.astral.sh/uv/), `ffmpeg`, and Python 3.14.
+3. **Factorized Models & Closed-Loop Decoding (`src/auto_observer/models/`, `src/auto_observer/train/`, `src/auto_observer/eval/`):**
+   - **Factorized Scoring:** $s_t(i) = u_t(i) + \lambda_{\text{stay}} b_{\text{stay}}(i) + b_{\text{trans}}(y_{t-1} \to i)$, trained with a dual loss (intrinsic + policy), switch-moment upweighting, slot permutation equivariance, and scheduled sampling to prevent `y_{t-1}` copy collapse. `free_cam`, `non_live`, and post-death linger frames are masked out of the loss.
+   - **Baselines:** Valve `hltv_chase` auto-director and a CS2 domain heuristic observer.
+   - **Factorized LightGBM:** Two-stage `LGBMRanker` with gain feature importances.
+   - **`ST-ObsNet`:** Permutation-equivariant Edge-Biased Spatial Attention + strictly causal per-player GRU, with optional `--use-map-spatial` map-conditioned Fourier radar branch (including an automatic `trained_map_mask` zero-shot fallback on unseen maps) and optional `--lookahead-steps` offline ablation flag.
+   - **Closed-Loop Evaluation:** Autoregressive rollout evaluation tracking Exact Match Accuracy, Intrinsic Top-3 Accuracy, Kill-Capture Rate (`KCR-Killer` / `KCR-Duel` vs. human reference), switches/min, and median dwell time, plus timeline and radar diagnostic plots.
+
+---
+
+## Option A — Google Colab Workflow (Recommended for Multi-Map Datasets)
+
+The pipeline is split into two self-contained notebooks so you can run CPU-heavy dataset creation without burning GPU quota, then train on a T4/L4 GPU:
+
+1. **[01_dataset_creation_colab.ipynb](01_dataset_creation_colab.ipynb) (CPU runtime):**
+   - Reads your match catalog from [configs/matches.json](configs/matches.json) (or `WORK_DIR/matches.json` on Google Drive; auto-creates a starter file on first run).
+   - Organizes all assets symmetrically by `[archive_name]/`:
+     ```text
+     WORK_DIR/
+     ├── matches.json
+     ├── demos/<archive_name>/<map_name>.dem
+     ├── vods/<archive_name>/<map_name>.mp4       # 480p H.264-preferred slices
+     ├── features/<archive_name>/<map_name>/
+     ├── aligned/<archive_name>/<map_name>/
+     └── dataset/
+         ├── dataset_meta.json
+         ├── dataset_index.parquet
+         ├── norm_stats.npz
+         └── rounds/<match_id>_r01.npz
+     ```
+   - Extracts `.rar`/`.zip` demo archives flat into `demos/[archive_name]/`, downloads low-res (`480p`) H.264-preferred VOD slices via `yt-dlp`, automatically discovers all `(demo, vod)` pairs ready for alignment (skipping cached ones), builds the match-split `.npz` dataset, and includes **Section 11** to inspect any round `.npz` and export a readable 4 Hz CSV timeline.
+
+2. **[02_training_colab.ipynb](02_training_colab.ipynb) (GPU runtime):**
+   - Loads `WORK_DIR/dataset/` (from Google Drive or an uploaded `.zip`), trains `ST-ObsNet` with mixed precision + scheduled sampling, calibrates closed-loop stickiness (`stay_scale`) on validation rounds, evaluates closed-loop test metrics, and exports `st_obsnet.pt`.
+
+---
+
+## Option B — Local CLI Workflow
+
+Requires [uv](https://docs.astral.sh/uv/), `ffmpeg`/`ffprobe`, and Python 3.14+ (CUDA 13.2 PyTorch index is configured in [pyproject.toml](pyproject.toml); adjust `[tool.uv.sources]` if running CPU-only).
 
 ```bash
 uv sync
 
-# 1. Calibrate / verify HUD ROIs on a live VOD frame
-uv run auto-observer calibrate-hud data/raw/vods/match.mp4 configs/huds/esl_2026.yaml --time-sec 120 --out data/calibration/esl
+# 1. (Optional) Download a VOD slice from a match manifest (see configs/example_manifest.yaml)
+uv run auto-observer fetch-vod data/manifests/match.yaml
 
-# 2. Extract map-agnostic 4 Hz features from a .dem file
-uv run auto-observer extract-features iem-cologne-major-2026-furia-vs-falcons-bo5/furia-vs-falcons-m1-mirage.dem --out data/features/furia_vs_falcons_m1_mirage
+# 2. Verify/calibrate HUD ROIs on a live VOD frame
+uv run auto-observer calibrate-hud data/raw/vods/match.mp4 configs/huds/esl_2026.yaml \
+  --time-sec 120 --out data/calibration/esl
 
-# 3. Align a broadcast VOD to its demo (see configs/example_manifest.yaml)
-uv run auto-observer align-match data/manifests/furia_vs_falcons_m1_mirage.yaml --out data/aligned/furia_vs_falcons_m1_mirage
+# 3. Extract strictly causal 4 Hz features from a .dem file
+uv run auto-observer extract-features data/raw/demos/series/map1.dem \
+  --out data/features/map1
 
-# 4. Build a match-split dataset and train LightGBM / ST-ObsNet
+# 4. Run 4-pass VOD-to-demo alignment and automated QA
+uv run auto-observer align-match data/manifests/match.yaml \
+  --out data/aligned/map1
+
+# 5. Build a match-split dataset from aligned pairs
 uv run auto-observer build-dataset data/pairs.json --out data/dataset
+
+# 6. Train Factorized LightGBM and ST-ObsNet
 uv run auto-observer train-lgbm data/dataset --out runs/lgbm
 uv run auto-observer train-nn data/dataset --out runs/st_obsnet
+# Optional: enable map-conditioned Fourier spatial features
+uv run auto-observer train-nn data/dataset --out runs/st_obsnet_spatial --use-map-spatial
 
-# 5. Evaluate all models in closed-loop mode + render timeline & radar plots
-uv run auto-observer evaluate data/dataset --lgbm-run runs/lgbm --nn-run runs/st_obsnet --out runs/eval
-
-# Run automated test suite
-uv run pytest
+# 7. Evaluate all models in closed-loop rollout mode + render timeline & radar plots
+uv run auto-observer evaluate data/dataset \
+  --lgbm-run runs/lgbm --nn-run runs/st_obsnet --out runs/eval
 ```
 
-## Notes
+### Per-Map vs. Multi-Map Benchmark
 
-- Standard HLTV/GOTV demos only record Valve's server auto-director (`hltv_chase`/`hltv_fixed`), not the human broadcast observer—which is why labels are extracted from aligned broadcast VODs.
-- Raw demos, downloaded VODs, and derived datasets live under `data/` (gitignored). Treat downloaded demos as untrusted data and pass paths explicitly as arguments.
-- `awpy 3.x` map meshes/navs are cached locally under `data/awpy_cache/` to avoid collisions with legacy `~/.awpy/maps` folders.
+Once multiple maps are extracted and aligned, compare Per-Map Specialists, Multi-Map Shared (map-agnostic), Multi-Map `+map_spatial`, LightGBM, Heuristic, and Valve `hltv_chase` under both **Protocol A (3-fold within-map OOF CV)** and **Protocol B (Leave-One-Map-Out zero-shot transfer)**:
+
+```bash
+uv run python scripts/compare_maps.py \
+  --matches furia_vs_falcons_m1_mirage furia_vs_falcons_m2_anubis furia_vs_falcons_m3_inferno \
+  --out-dir runs/map_comparison
+```
+
+---
+
+## Repository Structure
+
+```text
+.
+├── 01_dataset_creation_colab.ipynb   # Standalone CPU notebook: download, align, build & inspect dataset
+├── 02_training_colab.ipynb           # Standalone GPU notebook: train & evaluate ST-ObsNet
+├── configs/
+│   ├── matches.json                  # External series/map catalog for notebook workflow
+│   ├── example_manifest.yaml         # Single-match CLI manifest template
+│   ├── train_default.yaml            # Default ST-ObsNet, decoding & LightGBM hyperparameters
+│   └── huds/
+│       ├── esl_2026.yaml             # Calibrated ESL 2026 broadcast HUD profile
+│       └── template_hud.yaml         # Starter template for other tournament organizers
+├── scripts/
+│   └── compare_maps.py               # Controlled Per-Map vs. Multi-Map benchmark (Protocol A + B)
+├── src/auto_observer/
+│   ├── cli.py                        # Typer CLI entrypoint (`auto-observer`)
+│   ├── demo/                         # .dem parser, awpy 3.x map assets, smoke-occluded LOS & NavMesh
+│   ├── features/                     # Feature schema (63/13/17/9 dims) & causal 4 Hz builder
+│   ├── vod/                          # yt-dlp ingest, FFmpeg streaming, HUD profiles, RapidOCR & template cache
+│   ├── align/                        # Coarse anchoring, Timer RANSAC + death-step sync, QA gating
+│   ├── dataset/                      # Tick-interval rasterizer, match-split builder, PyTorch Dataset
+│   ├── models/                       # Baselines, Factorized LightGBM, ST-ObsNet, closed-loop decoder
+│   ├── train/                        # Dual loss, scheduled sampling, AMP trainer
+│   └── eval/                         # Closed-loop metrics (Acc, Top-3, KCR, cadence) & plots
+└── tests/                            # Unit & synthetic end-to-end test suite
+```
+
+---
+
+## Testing
+
+```bash
+uv run pytest -v
+```
+
+Tests cover synthetic 4-pass VOD anchoring (pauses + slow-mo/banner replays), sub-second Timer+Death sync under `ceil`/`floor` clocks, QA rejection of misaligned rounds, HUD fusion & bipartite roster lock, 3D smoke-ray occlusion, strict demo-feature causality (automatically skipped if no local `.dem` is present), `ST-ObsNet` permutation equivariance / strict causality / unseen-map spatial fallback, and end-to-end training & rollout of all model tiers.
+
+---
+
+## Data, Cache & Privacy Notes
+
+- Raw demos (`*.dem`), archives (`*.rar`, `*.zip`, `*.7z`), downloaded VODs (`*.mp4`, `*.mkv`, `*.webm`), derived datasets (`data/`, `runs/`, `auto_observer_work/`), and credential/cookie files (`*cookies*.txt`, `.env`) are gitignored—never commit them.
+- `awpy 3.x` map meshes and navmeshes are cached locally under `data/awpy_cache/` (or `WORK_DIR/awpy_cache/`) to avoid collisions with legacy `~/.awpy` directories.
+- Treat downloaded `.dem` files and external archives as untrusted inputs.
