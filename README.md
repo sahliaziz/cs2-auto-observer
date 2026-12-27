@@ -1,8 +1,6 @@
 # auto-observer
 
-Learn how professional Counter-Strike 2 human observers choose which player POV to broadcast by aligning tournament VODs to HLTV/GOTV `.dem` files, extracting strictly causal 4 Hz spatio-temporal game features, and training factorized observer models (`ST-ObsNet` and LightGBM).
-
-> **Scope:** Offline dataset creation, model training, and closed-loop evaluation/visualization only. No live observing, no game-client automation, and no demo-playback hooks.
+Learn how professional Counter-Strike 2 human observers choose which player POV to broadcast by aligning tournament VODs to HLTV/GOTV `.dem` files, extracting strictly causal 4 Hz spatio-temporal game features, training factorized observer models (`ST-ObsNet` and LightGBM), and running sub-millisecond pure-Rust inference over live CS2 Game State Integration (GSI).
 
 ---
 
@@ -29,12 +27,17 @@ Standard HLTV/GOTV `.dem` files only record Valve's server auto-director (`hltv_
    - **Factorized Scoring:** $s_t(i) = u_t(i) + \lambda_{\text{stay}} b_{\text{stay}}(i) + b_{\text{trans}}(y_{t-1} \to i)$, trained with a dual loss (intrinsic + policy), switch-moment upweighting, slot permutation equivariance, and scheduled sampling to prevent `y_{t-1}` copy collapse. `free_cam`, `non_live`, and post-death linger frames are masked out of the loss.
    - **Baselines:** Valve `hltv_chase` auto-director and a CS2 domain heuristic observer.
    - **Factorized LightGBM:** Two-stage `LGBMRanker` with gain feature importances.
-   - **`ST-ObsNet`:** Permutation-equivariant Edge-Biased Spatial Attention + strictly causal per-player GRU, with optional `--use-map-spatial` map-conditioned Fourier radar branch (including an automatic `trained_map_mask` zero-shot fallback on unseen maps) and optional `--lookahead-steps` offline ablation flag.
+   - **`ST-ObsNet`:** Permutation-equivariant Edge-Biased Spatial Attention + strictly causal per-player GRU (with `encode_step` for $O(1)$ online causal inference, optional `--use-map-spatial` map-conditioned Fourier radar branch with automatic `trained_map_mask` unseen-map fallback, and optional `--lookahead-steps` offline ablation flag).
    - **Closed-Loop Evaluation:** Autoregressive rollout evaluation tracking Exact Match Accuracy, Intrinsic Top-3 Accuracy, Kill-Capture Rate (`KCR-Killer` / `KCR-Duel` vs. human reference), switches/min, and median dwell time, plus timeline and radar diagnostic plots.
+
+4. **Native Rust Live Observer Client (`rust-client/`):**
+   - Standalone `eframe`/`egui` desktop GUI (`auto-observer-rs`) with a local CS2 Game State Integration (`tiny_http`) listener, real-time online feature tracker, and **pure-Rust `ST-ObsNet` inference** (no Python or PyTorch runtime required at runtime).
+   - Loads single-file `.obsbin` model bundles exported from trained PyTorch checkpoints via [scripts/export_rust_model.py](scripts/export_rust_model.py).
+   - Supports `netcon` (`-netconport`), `keypress` (`fkeys` / `numpad` / `toprow`), and `dryrun` camera backends, plus automatic CS2 GSI & observer-bind config generation on Windows.
 
 ---
 
-## Option A — Google Colab Workflow (Recommended for Multi-Map Datasets)
+## Option A — Google Colab Workflow (Dataset Creation & GPU Training)
 
 The pipeline is split into two self-contained notebooks so you can run CPU-heavy dataset creation without burning GPU quota, then train on a T4/L4 GPU:
 
@@ -55,9 +58,15 @@ The pipeline is split into two self-contained notebooks so you can run CPU-heavy
          └── rounds/<match_id>_r01.npz
      ```
    - Extracts `.rar`/`.zip` demo archives flat into `demos/[archive_name]/`, downloads low-res (`480p`) H.264-preferred VOD slices via `yt-dlp`, automatically discovers all `(demo, vod)` pairs ready for alignment (skipping cached ones), builds the match-split `.npz` dataset, and includes **Section 11** to inspect any round `.npz` and export a readable 4 Hz CSV timeline.
+   - Use [scripts/generate_matches_json.py](scripts/generate_matches_json.py) to auto-populate `vod_start_sec` / `vod_end_sec` from YouTube chapters and description timestamps without downloading any video:
+     ```bash
+     uv run python scripts/generate_matches_json.py \
+       --add "iem-katowice-2026-vitality-vs-spirit-bo3=https://www.youtube.com/watch?v=XXXX" \
+       --demos-dir auto_observer_work/demos
+     ```
 
 2. **[02_training_colab.ipynb](02_training_colab.ipynb) (GPU runtime):**
-   - Loads `WORK_DIR/dataset/` (from Google Drive or an uploaded `.zip`), trains `ST-ObsNet` with mixed precision + scheduled sampling, calibrates closed-loop stickiness (`stay_scale`) on validation rounds, evaluates closed-loop test metrics, and exports `st_obsnet.pt`.
+   - Loads `WORK_DIR/dataset/` (from Google Drive or an uploaded `.zip`), trains `ST-ObsNet` with mixed precision (automatic native-`bf16` vs `fp16` detection + fp32 cuDNN GRU stability for Colab T4) + scheduled sampling, calibrates closed-loop stickiness (`stay_scale`) on validation rounds, evaluates closed-loop test metrics, and exports `st_obsnet.pt`.
 
 ---
 
@@ -109,6 +118,27 @@ uv run python scripts/compare_maps.py \
 
 ---
 
+## Option C — Export Model & Run the Native Rust Client
+
+1. **Export a trained `ST-ObsNet` checkpoint to `.obsbin`:**
+   ```bash
+   uv run python scripts/export_rust_model.py runs/st_obsnet/st_obsnet.pt \
+     --norm-stats data/dataset/norm_stats.npz \
+     --out runs/st_obsnet/st_obsnet.obsbin
+   ```
+
+2. **Build & run `rust-client`:**
+   - **Windows (standalone `.exe`):** run [rust-client/build_rust.bat](rust-client/build_rust.bat) (or `cd rust-client && cargo build --release`).
+   - **Linux / cross-check / tests:**
+     ```bash
+     cd rust-client
+     cargo test
+     cargo run --release
+     ```
+   - The client auto-discovers `.obsbin` bundles under `runs/`, `models/`, `auto_observer_work/`, or alongside the executable, listens for CS2 GSI payloads on `127.0.0.1:8765`, and can write the CS2 `gamestate_integration_*.cfg` and spectator keybind configs directly.
+
+---
+
 ## Repository Structure
 
 ```text
@@ -116,14 +146,22 @@ uv run python scripts/compare_maps.py \
 ├── 01_dataset_creation_colab.ipynb   # Standalone CPU notebook: download, align, build & inspect dataset
 ├── 02_training_colab.ipynb           # Standalone GPU notebook: train & evaluate ST-ObsNet
 ├── configs/
-│   ├── matches.json                  # External series/map catalog for notebook workflow
+│   ├── matches.json                  # External series/map catalog (IEM Cologne & Beijing)
+│   ├── matches_pro_league_24.json    # External series/map catalog (ESL Pro League S24)
 │   ├── example_manifest.yaml         # Single-match CLI manifest template
 │   ├── train_default.yaml            # Default ST-ObsNet, decoding & LightGBM hyperparameters
 │   └── huds/
 │       ├── esl_2026.yaml             # Calibrated ESL 2026 broadcast HUD profile
 │       └── template_hud.yaml         # Starter template for other tournament organizers
+├── rust-client/                      # Native Rust/egui CS2 Live Observer GUI & pure-Rust ST-ObsNet engine
+│   ├── Cargo.toml
+│   ├── Cargo.lock
+│   ├── build_rust.bat                # Windows release build script
+│   └── src/                          # GSI listener, online features, pure-Rust model, backends & GUI
 ├── scripts/
-│   └── compare_maps.py               # Controlled Per-Map vs. Multi-Map benchmark (Protocol A + B)
+│   ├── compare_maps.py               # Controlled Per-Map vs. Multi-Map benchmark (Protocol A + B)
+│   ├── export_rust_model.py          # Export st_obsnet.pt + norm_stats.npz -> single .obsbin bundle
+│   └── generate_matches_json.py      # Auto-detect YouTube map chapters into matches.json
 ├── src/auto_observer/
 │   ├── cli.py                        # Typer CLI entrypoint (`auto-observer`)
 │   ├── demo/                         # .dem parser, awpy 3.x map assets, smoke-occluded LOS & NavMesh
@@ -134,7 +172,7 @@ uv run python scripts/compare_maps.py \
 │   ├── models/                       # Baselines, Factorized LightGBM, ST-ObsNet, closed-loop decoder
 │   ├── train/                        # Dual loss, scheduled sampling, AMP trainer
 │   └── eval/                         # Closed-loop metrics (Acc, Top-3, KCR, cadence) & plots
-└── tests/                            # Unit & synthetic end-to-end test suite
+└── tests/                            # Python unit & synthetic end-to-end test suite
 ```
 
 ---
@@ -142,15 +180,17 @@ uv run python scripts/compare_maps.py \
 ## Testing
 
 ```bash
+# Python test suite (VOD alignment, HUD fusion, demo causality, models & closed-loop rollout)
 uv run pytest -v
-```
 
-Tests cover synthetic 4-pass VOD anchoring (pauses + slow-mo/banner replays), sub-second Timer+Death sync under `ceil`/`floor` clocks, QA rejection of misaligned rounds, HUD fusion & bipartite roster lock, 3D smoke-ray occlusion, strict demo-feature causality (automatically skipped if no local `.dem` is present), `ST-ObsNet` permutation equivariance / strict causality / unseen-map spatial fallback, and end-to-end training & rollout of all model tiers.
+# Rust client test suite (GSI parser, online features, pure-Rust ST-ObsNet & config/binds)
+cd rust-client && cargo test
+```
 
 ---
 
 ## Data, Cache & Privacy Notes
 
-- Raw demos (`*.dem`), archives (`*.rar`, `*.zip`, `*.7z`), downloaded VODs (`*.mp4`, `*.mkv`, `*.webm`), derived datasets (`data/`, `runs/`, `auto_observer_work/`), and credential/cookie files (`*cookies*.txt`, `.env`) are gitignored—never commit them.
+- Raw demos (`*.dem`), archives (`*.rar`, `*.zip`, `*.7z`), downloaded VODs (`*.mp4`, `*.mkv`, `*.webm`), compiled binaries (`target/`, `*.exe`), exported weights (`*.pt`, `*.pkl`, `*.obsbin`), derived datasets (`data/`, `runs/`, `auto_observer_work/`), and credential/cookie files (`*cookies*.txt`, `.env`) are gitignored—never commit them.
 - `awpy 3.x` map meshes and navmeshes are cached locally under `data/awpy_cache/` (or `WORK_DIR/awpy_cache/`) to avoid collisions with legacy `~/.awpy` directories.
 - Treat downloaded `.dem` files and external archives as untrusted inputs.

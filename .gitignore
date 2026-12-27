@@ -7,6 +7,8 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+target/
+*.exe
 
 # Secrets, cookies, and local environment files — never commit!
 *cookies*.txt
@@ -33,6 +35,7 @@ auto_observer_work/
 *.npz
 *.pt
 *.pkl
+*.obsbin
 *.log
 .DS_Store
 Thumbs.db

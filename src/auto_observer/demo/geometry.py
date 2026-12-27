@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from auto_observer.demo.assets import MapAssets
+if TYPE_CHECKING:
+    from auto_observer.demo.assets import MapAssets
 
 EYE_HEIGHT_STAND = 64.0
 EYE_HEIGHT_CROUCH = 46.0

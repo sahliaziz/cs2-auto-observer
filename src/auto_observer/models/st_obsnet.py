@@ -200,9 +200,31 @@ class SpatioTemporalBlock(nn.Module):
         B, T, N, D = h.shape
         # Per-player causal temporal pass: exact weight sharing over all 10 slots
         h_in = self.t_norm(h).permute(0, 2, 1, 3).contiguous().view(B * N, T, D)
-        gru_out, _ = self.gru(h_in)
-        gru_out = gru_out.view(B, N, T, D).permute(0, 2, 1, 3).contiguous()
+        with torch.amp.autocast(device_type=h.device.type, enabled=False):
+            if h.is_cuda:
+                self.gru.flatten_parameters()
+            gru_out, _ = self.gru(h_in.float())
+        gru_out = gru_out.to(h.dtype).view(B, N, T, D).permute(0, 2, 1, 3).contiguous()
         return h + self.t_drop(gru_out)
+
+    def forward_step(
+        self,
+        h: torch.Tensor,          # (B, 1, 10, D)
+        x_edge: torch.Tensor,     # (B, 1, 10, 10, F_e)
+        is_alive: torch.Tensor,   # (B, 1, 10) bool
+        hx: torch.Tensor | None = None,  # (1, B*10, D)
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Single-timestep stateful forward pass for O(1) online causal inference."""
+        h = self.spatial(h, x_edge, is_alive)
+        B, T, N, D = h.shape
+        h_in = self.t_norm(h).permute(0, 2, 1, 3).contiguous().view(B * N, T, D)
+        with torch.amp.autocast(device_type=h.device.type, enabled=False):
+            if h.is_cuda:
+                self.gru.flatten_parameters()
+            hx_in = hx.float().contiguous() if hx is not None else None
+            gru_out, next_hx = self.gru(h_in.float(), hx_in)
+        gru_out = gru_out.to(h.dtype).view(B, N, T, D).permute(0, 2, 1, 3).contiguous()
+        return h + self.t_drop(gru_out), next_hx.detach()
 
 
 class STObsNet(nn.Module):
@@ -308,6 +330,41 @@ class STObsNet(nn.Module):
         h = self.final_norm(h)
         u = self.intrinsic_head(h).squeeze(-1)  # (B, T, 10)
         return h, u
+
+    def encode_step(
+        self,
+        x_player_t: torch.Tensor,        # (B, 10, F_p)
+        x_edge_t: torch.Tensor,          # (B, 10, 10, F_e)
+        x_global_t: torch.Tensor,        # (B, F_g)
+        is_alive_t: torch.Tensor,        # (B, 10) bool
+        hx_list: list[torch.Tensor | None] | None = None,
+        *,
+        map_pos_t: torch.Tensor | None = None,  # (B, 10, 3)
+        map_id: torch.Tensor | None = None,     # (B,) int64
+    ) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor]]:
+        """Run one strictly causal step online, returning `(h_t [B,10,D], u_t [B,10], next_hx_list)`."""
+        xp = x_player_t.unsqueeze(1)
+        xe = x_edge_t.unsqueeze(1)
+        xg = x_global_t.unsqueeze(1)
+        alive = is_alive_t.unsqueeze(1)
+        B, T, N, _ = xp.shape
+        g_broad = xg[:, :, None, :].expand(B, T, N, -1)
+        h = self.in_proj(torch.cat([xp, g_broad], dim=-1))
+
+        if self.map_spatial is not None and map_pos_t is not None and map_id is not None:
+            side_t = xp[:, :, :, PLAYER_IDX["side_is_t"] : PLAYER_IDX["side_is_t"] + 1]
+            t_norm = g_broad[:, :, :, GLOBAL_IDX["time_since_freeze_end_norm"] : GLOBAL_IDX["time_since_freeze_end_norm"] + 1]
+            h = h + self.map_spatial(map_pos_t.unsqueeze(1), map_id, side_t, t_norm, alive)
+
+        prev_hx = hx_list if hx_list is not None else [None] * len(self.blocks)
+        next_hx_list: list[torch.Tensor] = []
+        for blk, hx in zip(self.blocks, prev_hx):
+            h, next_hx = blk.forward_step(h, xe, alive, hx)
+            next_hx_list.append(next_hx)
+
+        h = self.final_norm(h)
+        u = self.intrinsic_head(h).squeeze(-1)  # (B, 1, 10)
+        return h.squeeze(1), u.squeeze(1), next_hx_list
 
     def score_step(
         self,
