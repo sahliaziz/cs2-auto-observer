@@ -5,13 +5,13 @@
 #   uv run auto-observer calibrate-hud data/raw/vods/<match_id>.mp4 configs/huds/esl_2026.yaml --time-sec 120 --out data/calibration/esl
 #   uv run auto-observer align-match data/manifests/<match_id>.yaml --out data/aligned/<match_id>
 
-match_id: furia_vs_falcons_m1_mirage
-demo_path: data/raw/demos/iem-cologne-major-2026-furia-vs-falcons-bo5/furia-vs-falcons-m1-mirage.dem
+match_id: example_match_m1
+demo_path: data/raw/demos/<series_name>/<map_name>.dem
 hud_profile: configs/huds/esl_2026.yaml
 
-# Set either a local video file (`vod_path`) OR a YouTube/Twitch URL (`vod_url`):
+# Set either a local video file (`vod_path`) OR a broadcast VOD URL (`vod_url`):
 vod_path: null
-vod_url: "https://www.youtube.com/watch?v=REPLACE_WITH_VOD_ID"
+vod_url: null
 vod_start_sec: null
 vod_end_sec: null
 max_height: 480

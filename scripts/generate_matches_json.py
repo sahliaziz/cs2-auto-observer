@@ -1,4 +1,4 @@
-"""Auto-generate or update `configs/matches.json` without manual YouTube VOD scrubbing.
+"""Auto-generate or update a `matches.json` catalog without manual YouTube VOD scrubbing.
 
 How it works:
   1. Discovers map `.dem` filenames automatically from `demos/[archive_name]/*.dem`
@@ -12,17 +12,17 @@ How it works:
 Usage examples:
   # Add one or more new series (auto-discovers .dem files & YouTube timestamps):
   python scripts/generate_matches_json.py \\
-      --add "iem-katowice-2026-vitality-vs-spirit-bo3=https://www.youtube.com/watch?v=XXXX" \\
+      --add "<series_name>=<vod_url>" \\
       --demos-dir auto_observer_work/demos
 
   # Add from a simple text file (one `archive_name  vod_url` per line):
   python scripts/generate_matches_json.py --from-list new_series.txt --demos-dir auto_observer_work/demos
 
-  # Fill any missing/null timestamps in configs/matches.json:
-  python scripts/generate_matches_json.py --matches configs/matches.json
+  # Fill any missing/null timestamps in an existing matches.json:
+  python scripts/generate_matches_json.py --matches auto_observer_work/matches.json
 
-  # Preview auto-detected timestamps vs existing configs/matches.json without writing:
-  python scripts/generate_matches_json.py --matches configs/matches.json --force --dry-run
+  # Preview auto-detected timestamps without writing:
+  python scripts/generate_matches_json.py --matches auto_observer_work/matches.json --force --dry-run
 """
 
 from __future__ import annotations
@@ -311,13 +311,13 @@ def _parse_add_pairs(add_args: list[str], from_list: Path | None) -> list[tuple[
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Auto-generate or populate vod_start_sec/vod_end_sec in configs/matches.json from YouTube chapters."
+        description="Auto-generate or populate vod_start_sec/vod_end_sec in matches.json from YouTube chapters."
     )
     parser.add_argument(
         "--matches",
         type=Path,
-        default=Path("configs/matches.json"),
-        help="Path to matches.json (default: configs/matches.json)",
+        default=Path("auto_observer_work/matches.json"),
+        help="Path to matches.json (default: auto_observer_work/matches.json)",
     )
     parser.add_argument(
         "--demos-dir",
@@ -330,7 +330,7 @@ def main() -> None:
         "--add",
         action="append",
         default=[],
-        help="Add a series as `archive_name=https://www.youtube.com/watch?v=...` (repeatable)",
+        help="Add a series as `archive_name=<vod_url>` (repeatable)",
     )
     parser.add_argument(
         "--from-list",

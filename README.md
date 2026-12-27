@@ -42,7 +42,7 @@ Standard HLTV/GOTV `.dem` files only record Valve's server auto-director (`hltv_
 The pipeline is split into two self-contained notebooks so you can run CPU-heavy dataset creation without burning GPU quota, then train on a T4/L4 GPU:
 
 1. **[01_dataset_creation_colab.ipynb](01_dataset_creation_colab.ipynb) (CPU runtime):**
-   - Reads your match catalog from [configs/matches.json](configs/matches.json) (or `WORK_DIR/matches.json` on Google Drive; auto-creates a starter file on first run).
+   - Reads your match catalog from `WORK_DIR/matches.json` (auto-created as an empty starter template on first run, or generated via `scripts/generate_matches_json.py`).
    - Organizes all assets symmetrically by `[archive_name]/`:
      ```text
      WORK_DIR/
@@ -61,7 +61,7 @@ The pipeline is split into two self-contained notebooks so you can run CPU-heavy
    - Use [scripts/generate_matches_json.py](scripts/generate_matches_json.py) to auto-populate `vod_start_sec` / `vod_end_sec` from YouTube chapters and description timestamps without downloading any video:
      ```bash
      uv run python scripts/generate_matches_json.py \
-       --add "iem-katowice-2026-vitality-vs-spirit-bo3=https://www.youtube.com/watch?v=XXXX" \
+       --add "<series_name>=<vod_url>" \
        --demos-dir auto_observer_work/demos
      ```
 
@@ -112,7 +112,7 @@ Once multiple maps are extracted and aligned, compare Per-Map Specialists, Multi
 
 ```bash
 uv run python scripts/compare_maps.py \
-  --matches furia_vs_falcons_m1_mirage furia_vs_falcons_m2_anubis furia_vs_falcons_m3_inferno \
+  --matches <match_1> <match_2> <match_3> \
   --out-dir runs/map_comparison
 ```
 
@@ -146,8 +146,6 @@ uv run python scripts/compare_maps.py \
 ├── 01_dataset_creation_colab.ipynb   # Standalone CPU notebook: download, align, build & inspect dataset
 ├── 02_training_colab.ipynb           # Standalone GPU notebook: train & evaluate ST-ObsNet
 ├── configs/
-│   ├── matches.json                  # External series/map catalog (IEM Cologne & Beijing)
-│   ├── matches_pro_league_24.json    # External series/map catalog (ESL Pro League S24)
 │   ├── example_manifest.yaml         # Single-match CLI manifest template
 │   ├── train_default.yaml            # Default ST-ObsNet, decoding & LightGBM hyperparameters
 │   └── huds/

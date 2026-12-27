@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -12,11 +13,8 @@ from auto_observer.demo.parser import parse_demo
 from auto_observer.features.builder import build_demo_features
 from auto_observer.features.schema import EDGE_FEATURES, EDGE_IDX, GLOBAL_FEATURES, PLAYER_FEATURES
 
-CANDIDATE_DEMOS = (
-    Path("data/raw/iem_part/part.dem"),
-    Path("iem-cologne-major-2026-furia-vs-falcons-bo5/furia-vs-falcons-m1-mirage.dem"),
-)
-DEMO_PATH = next((p for p in CANDIDATE_DEMOS if p.exists()), None)
+_ENV_DEMO = os.environ.get("AUTO_OBSERVER_TEST_DEMO")
+DEMO_PATH = Path(_ENV_DEMO) if (_ENV_DEMO and Path(_ENV_DEMO).is_file()) else None
 
 
 def test_smoke_ray_occlusion() -> None:
@@ -32,11 +30,11 @@ def test_smoke_ray_occlusion() -> None:
     assert not ray_blocked_by_smokes(p0, p1, np.empty((0, 3), dtype=np.float32))
 
 
-@pytest.mark.skipif(DEMO_PATH is None, reason="No local .dem sample present on disk")
+@pytest.mark.skipif(DEMO_PATH is None, reason="Set AUTO_OBSERVER_TEST_DEMO to a local .dem file to run")
 def test_parse_and_build_features_strict_causality() -> None:
     assert DEMO_PATH is not None
     parsed = parse_demo(DEMO_PATH, sample_every_ticks=16)
-    assert parsed.map_name == "de_mirage"
+    assert bool(parsed.map_name)
     assert parsed.rounds.height >= 1
 
     # Limit to first 2 rounds so test stays fast even on full match demos

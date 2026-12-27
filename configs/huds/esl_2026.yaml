@@ -1,5 +1,5 @@
 # ESL 2026 Broadcast HUD Profile (16:9 normalized coordinates [x1, y1, x2, y2])
-# Verified pixel-accurately on 854x480 (480p) IEM Cologne Major 2026 broadcast frames.
+# Verified pixel-accurately on 854x480 (480p) ESL 2026 broadcast frames.
 
 name: esl_2026
 reference_aspect: 1.777778

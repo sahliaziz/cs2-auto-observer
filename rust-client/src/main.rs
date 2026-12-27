@@ -121,12 +121,14 @@ mod tests {
 
     #[test]
     fn test_obsbin_loads_and_runs_sub_millisecond() {
-        let p = Path::new("../runs/m1_st_obsnet/st_obsnet.obsbin");
+        let p = std::env::var("AUTO_OBSERVER_TEST_OBSBIN")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| Path::new("../runs/st_obsnet/st_obsnet.obsbin").to_path_buf());
         if !p.is_file() {
             return;
         }
         let mut engine = LiveObserverEngine::new();
-        engine.load_obsbin(Some(p)).expect("load st_obsnet.obsbin");
+        engine.load_obsbin(Some(&p)).expect("load st_obsnet.obsbin");
         let mut tracker = OnlineFeatureTracker::new();
         let f1 = tracker.step(&parse_gsi_payload(&sample_gsi("100.0, 200.0, 0.0", 30, 0, 0, 100), 1.0));
         let d1 = engine.step(&f1, 0.75, 3, 0.35, true);
@@ -146,14 +148,18 @@ mod tests {
 
     #[test]
     fn test_rust_matches_pytorch_golden_reference() {
-        let obsbin = Path::new("../runs/m1_st_obsnet/st_obsnet.obsbin");
-        let ref_json = Path::new("../runs/m1_st_obsnet/rust_golden_ref.json");
+        let obsbin = std::env::var("AUTO_OBSERVER_TEST_OBSBIN")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| Path::new("../runs/st_obsnet/st_obsnet.obsbin").to_path_buf());
+        let ref_json = std::env::var("AUTO_OBSERVER_TEST_GOLDEN_REF")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| Path::new("../runs/st_obsnet/rust_golden_ref.json").to_path_buf());
         if !obsbin.is_file() || !ref_json.is_file() {
             return;
         }
-        let raw = std::fs::read_to_string(ref_json).unwrap();
+        let raw = std::fs::read_to_string(&ref_json).unwrap();
         let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        let mut runner = STObsNetRunner::load_obsbin(obsbin).unwrap();
+        let mut runner = STObsNetRunner::load_obsbin(&obsbin).unwrap();
 
         let steps = v["steps"].as_array().unwrap();
         let mut max_u_err = 0.0f32;

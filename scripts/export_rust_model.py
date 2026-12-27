@@ -37,7 +37,7 @@ def export_obsbin(
             for cand in (
                 ckpt_p.parent / "norm_stats.npz",
                 ckpt_p.parent.parent / "norm_stats.npz",
-                Path("data/dataset_m1/norm_stats.npz"),
+                Path("data/dataset/norm_stats.npz"),
                 Path("auto_observer_work/dataset/norm_stats.npz"),
             ):
                 if cand.is_file():

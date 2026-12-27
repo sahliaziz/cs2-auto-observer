@@ -18,10 +18,11 @@ cookies.txt
 *.pem
 *.key
 
-# Local notebook workspaces, raw demos/VODs/archives, caches, and derived outputs
+# Local notebook workspaces, match catalogs, raw demos/VODs/archives, caches, and derived outputs
 data/
 runs/
 auto_observer_work/
+configs/matches*.json
 *.dem
 *.rar
 *.zip

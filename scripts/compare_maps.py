@@ -561,11 +561,8 @@ def main() -> None:
     ap.add_argument(
         "--matches",
         nargs="+",
-        default=[
-            "furia_vs_falcons_m1_mirage",
-            "furia_vs_falcons_m2_anubis",
-            "furia_vs_falcons_m3_inferno",
-        ],
+        required=True,
+        help="Aligned match IDs to include in the benchmark (e.g. match_m1 match_m2 match_m3).",
     )
     ap.add_argument("--features-root", type=Path, default=Path("data/features"))
     ap.add_argument("--aligned-root", type=Path, default=Path("data/aligned"))
