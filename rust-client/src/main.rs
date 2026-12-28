@@ -231,4 +231,23 @@ mod tests {
         assert!(d.is_some());
         ctrl.stop();
     }
+
+    #[test]
+    fn live_round_starts_without_the_freeze_time_player() {
+        let mut cfg = LiveConfig::default();
+        cfg.port = 0;
+        cfg.backend = "dryrun".to_string();
+        let ctrl = LiveObserverController::new(Some(cfg), None);
+        let mut p = sample_gsi("100.0, 200.0, 0.0", 30, 0, 0, 100);
+        p["player"]["steamid"] = json!("76561198000000005");
+        p["round"]["phase"] = json!("freezetime");
+        ctrl.ingest_gsi_payload(&p, Some(1.0));
+        p["round"]["phase"] = json!("live");
+        let d = ctrl.ingest_gsi_payload(&p, Some(2.0)).unwrap();
+        assert_eq!(d.reason, "initial");
+        // The leftover player must not get the bonus for already being on screen
+        assert_eq!(d.policy_scores[4], d.intrinsic_scores[4]);
+        let d = ctrl.ingest_gsi_payload(&p, Some(2.3)).unwrap();
+        assert_eq!(d.reason, "stay");
+    }
 }

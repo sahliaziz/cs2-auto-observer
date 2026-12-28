@@ -100,7 +100,7 @@ struct SharedState {
 
     start_instant: Instant,
     last_gsi_instant: Option<Instant>,
-    last_infer_ts: f64,
+    next_infer_ts: f64,
     gsi_packets: u64,
     last_snap: Option<GsiSnapshot>,
     last_feat: Option<OnlineStepFeatures>,
@@ -196,7 +196,7 @@ impl LiveObserverController {
             gsi_cfg_status,
             start_instant: Instant::now(),
             last_gsi_instant: None,
-            last_infer_ts: -10.0,
+            next_infer_ts: 0.0,
             gsi_packets: 0,
             last_snap: None,
             last_feat: None,
@@ -613,6 +613,16 @@ impl LiveObserverController {
     }
 }
 
+/// When the next step is due. Counting from the due time instead of the packet's own time keeps the
+/// average at `step_hz`, the rate the model was trained at, however the packets are spaced.
+fn next_step_due(due: f64, now: f64, interval: f64, restart: bool) -> f64 {
+    if restart || now - due >= interval {
+        now + interval
+    } else {
+        due + interval
+    }
+}
+
 fn line_of_sight_warning(g: &SharedState) -> String {
     let warning = g.tracker.sight.warning();
     match (warning.is_empty(), g.engine.has_fallback()) {
@@ -663,7 +673,7 @@ fn ingest_payload_inner(
         || g.last_feat.as_ref().map(|f| f.round_num != snap.round_num || f.round_phase != snap.round_phase).unwrap_or(true)
         || obs_died;
 
-    if !force_step && (now - g.last_infer_ts) < (min_interval * 0.85) {
+    if !force_step && now < g.next_infer_ts {
         g.last_snap = Some(snap);
         return g.last_decision.clone();
     }
@@ -707,9 +717,37 @@ fn ingest_payload_inner(
         }
     }
 
-    g.last_infer_ts = now;
+    g.next_infer_ts = next_step_due(g.next_infer_ts, now, min_interval, force_step);
     g.last_snap = Some(snap);
     g.last_feat = Some(feat);
     g.last_decision = Some(decision.clone());
     Some(decision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn steps_per_second(packet_gap: f64) -> f64 {
+        let (mut due, mut steps) = (0.0, 0);
+        for k in 0..(100.0 / packet_gap) as usize {
+            let now = 50.0 + k as f64 * packet_gap;
+            if k == 0 || now >= due {
+                due = next_step_due(due, now, 0.25, k == 0);
+                steps += 1;
+            }
+        }
+        steps as f64 / 100.0
+    }
+
+    #[test]
+    fn keeps_four_steps_a_second() {
+        for gap in [0.05, 0.1, 0.15, 0.175, 0.2, 0.24] {
+            let rate = steps_per_second(gap);
+            assert!((rate - 4.0).abs() < 0.1, "{rate} steps a second with packets every {gap} s");
+        }
+        // Slower packets: use every one, and don't rush to catch up after a pause
+        assert!((steps_per_second(0.4) - 2.5).abs() < 0.1);
+        assert_eq!(next_step_due(10.0, 15.0, 0.25, false), 15.25);
+    }
 }

@@ -860,7 +860,10 @@ impl LiveObserverEngine {
             };
         }
 
-        if self.cur_obs < 0 && feat.observed_idx >= 0 && (feat.observed_idx as usize) < N_PLAYERS {
+        // Start a live round with nobody on screen, as in training. Otherwise the model holds on to
+        // whoever was left over from freeze time.
+        let goes_live = feat.new_round && feat.round_phase == "live";
+        if !goes_live && self.cur_obs < 0 && feat.observed_idx >= 0 && (feat.observed_idx as usize) < N_PLAYERS {
             self.cur_obs = feat.observed_idx;
             self.dwell_steps = 1;
             self.dwell_s = feat.dt_step;
