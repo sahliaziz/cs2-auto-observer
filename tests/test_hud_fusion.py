@@ -192,6 +192,21 @@ def test_sidebar_cv_detectors_and_fusion() -> None:
     )
     assert p2 == -1 and st2 == "free_cam"
 
+    # A strong sidebar highlight without a readable nameplate must not invent a player,
+    # even when scenery passes the nameplate presence check
+    p3, st3, _, agreed3 = fuse_observed_cues(
+        hud_present=True,
+        is_replay=False,
+        active_slot=3,
+        slot_margin=margin,
+        nameplate_player_idx=None,
+        nameplate_score=0.0,
+        obs_card_visible=True,
+        slot_to_player=slot_map,
+        profile=profile,
+    )
+    assert p3 == -1 and st3 == "free_cam" and not agreed3
+
     # Temporal 1-frame spike denoising
     raw_ids = np.array([3, 3, 7, 3, 3, 5, 5, 5], dtype=np.int8)
     raw_st = ["in_eye"] * 8

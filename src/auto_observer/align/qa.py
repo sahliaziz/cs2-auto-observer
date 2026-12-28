@@ -8,6 +8,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from collections.abc import Callable
 
 import matplotlib
 import numpy as np
@@ -248,6 +249,7 @@ def align_match_vod_to_demo(
     num_workers: int | None = None,
     save_all_qa_plots: bool = False,
     parsed_demo: ParsedDemo | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> dict:
     """Run full 4-pass VOD extraction + per-round sync + QA for one match manifest."""
     manifest = (
@@ -289,6 +291,8 @@ def align_match_vod_to_demo(
         team0_on_left=scan.team0_on_left,
     )
 
+    if progress:
+        progress(f"Anchored {len(anchors)}/{parsed.rounds.height} rounds, roster score {scan.roster_lock_score:.1f}")
     sid_to_idx = parsed.roster.steamid_to_idx
     rounds_by_num = {int(r["round_num"]): r for r in parsed.rounds.iter_rows(named=True)}
 
@@ -301,7 +305,7 @@ def align_match_vod_to_demo(
     np_cache = NameplateTemplateCache(max_per_player=4)
 
     def _extract_one(anc):
-        return extract_round_observations(
+        result = extract_round_observations(
             vod_path,
             round_num=anc.round_num,
             start_sec=anc.vod_window_start,
@@ -315,6 +319,10 @@ def align_match_vod_to_demo(
             fps=fine_fps,
             target_width=target_width,
         )
+
+        if progress:
+            progress(f"Read HUD for round {anc.round_num}")
+        return result
 
     if workers > 1 and len(anchors) > 1:
         with ThreadPoolExecutor(max_workers=workers) as ex:

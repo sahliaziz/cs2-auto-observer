@@ -110,8 +110,8 @@ def download_vod_slice(
 
     try:
         info = probe_video(dest)
-        if info.duration_sec <= 1.0:
-            raise RuntimeError(f"Downloaded VOD duration too short ({info.duration_sec:.2f}s)")
+        if info.duration_s <= 1.0:
+            raise RuntimeError(f"Downloaded VOD duration too short ({info.duration_s:.2f}s)")
     except Exception as exc:
         dest.unlink(missing_ok=True)
         raise RuntimeError(f"Downloaded VOD {dest} failed ffprobe integrity check: {exc}") from exc

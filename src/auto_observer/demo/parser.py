@@ -61,7 +61,7 @@ def _parse_float_convar(convars: dict[str, str], key: str, default: float, scale
         return default
     try:
         val = float(raw) * scale
-        return val if val > 0 else default
+        return val if np.isfinite(val) and val > 0 else default
     except (TypeError, ValueError):
         return default
 
@@ -252,7 +252,7 @@ def parse_demo(
     convars = dict(demo.convars) if demo.convars else {}
 
     # mp_roundtime_defuse is in minutes (e.g., "1.92" -> 115.2s; standard competitive = 115.0s)
-    rt_raw = _parse_float_convar(convars, "mp_roundtime_defuse", 115.0 / 60.0, scale=60.0)
+    rt_raw = _parse_float_convar(convars, "mp_roundtime_defuse", 115.0, scale=60.0)
     round_time_s = 115.0 if abs(rt_raw - 115.2) < 1.0 else rt_raw
     c4_timer_s = _parse_float_convar(convars, "mp_c4timer", 40.0, scale=1.0)
 

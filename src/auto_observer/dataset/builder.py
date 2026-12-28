@@ -119,6 +119,7 @@ def compute_switch_flags(y: np.ndarray, loss_mask: np.ndarray) -> np.ndarray:
     prev_valid = -1
     for t in range(T):
         if not loss_mask[t] or y[t] < 0:
+            prev_valid = -1
             continue
         if prev_valid >= 0 and int(y[t]) != prev_valid:
             sw[t] = True
@@ -201,16 +202,19 @@ def build_dataset(
     test_frac: float = 0.15,
     seed: int = 42,
     fallback_round_split_if_single_match: bool = True,
+    series_ids: dict[str, str] | None = None,
 ) -> Path:
     """Build a match-split training dataset from `(match_id, features_dir, labels_parquet)` pairs."""
     out = Path(out_dir)
     rounds_out = out / "rounds"
     rounds_out.mkdir(parents=True, exist_ok=True)
 
-    match_splits = _assign_splits(
-        [m for m, _, _ in match_pairs], val_frac=val_frac, test_frac=test_frac, seed=seed
+    groups = {m: series_ids[m] if series_ids is not None else m for m, _, _ in match_pairs}
+    split_by_group = _assign_splits(
+        list(groups.values()), val_frac=val_frac, test_frac=test_frac, seed=seed
     )
-    single_match_mode = len(set(m for m, _, _ in match_pairs)) <= 1 and fallback_round_split_if_single_match
+    match_splits = {m: split_by_group[g] for m, g in groups.items()}
+    single_match_mode = series_ids is None and len(groups) == 1 and fallback_round_split_if_single_match
 
     all_samples: list[RoundSample] = []
 
@@ -333,6 +337,7 @@ def build_dataset(
         index_rows.append(
             {
                 "match_id": s.match_id,
+                "series_id": groups[s.match_id],
                 "map_name": s.map_name,
                 "round_num": s.round_num,
                 "split": s.split,
@@ -350,6 +355,7 @@ def build_dataset(
         pl.DataFrame(
             schema={
                 "match_id": pl.String,
+                "series_id": pl.String,
                 "map_name": pl.String,
                 "round_num": pl.Int32,
                 "split": pl.String,
@@ -364,7 +370,9 @@ def build_dataset(
     meta = {
         "n_matches": len(set(s.match_id for s in all_samples)),
         "n_rounds": len(all_samples),
-        "split_mode": "round_fallback_single_match" if single_match_mode else "match_level",
+        "split_mode": ("series_level" if series_ids is not None else
+                       "round_fallback_single_match" if single_match_mode else "match_level"),
+        "n_series": len({groups[s.match_id] for s in all_samples}),
         "splits": {
             sp: sum(1 for s in all_samples if s.split == sp) for sp in ("train", "val", "test")
         },

@@ -72,7 +72,7 @@ def iter_video_frames(
     frame_bytes = out_w * out_h * 3
 
     t0 = max(0.0, float(start_sec or 0.0))
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2"]
     if t0 > 0.0:
         cmd.extend(["-ss", f"{t0:.3f}"])
     if skip_non_ref:
@@ -86,6 +86,7 @@ def iter_video_frames(
         vf_parts.append(f"scale={out_w}:{out_h}:flags=bilinear")
     cmd.extend(
         [
+            "-threads", "2",
             "-vf",
             ",".join(vf_parts),
             "-f",
@@ -96,13 +97,16 @@ def iter_video_frames(
         ]
     )
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     assert proc.stdout is not None
     idx = 0
     try:
         while True:
             buf = proc.stdout.read(frame_bytes)
             if len(buf) < frame_bytes:
+                result = proc.wait(timeout=10)
+                if buf or result:
+                    raise RuntimeError(f"Failed decoding {vod_path} at frame {idx} (exit {result})")
                 break
             frame = np.frombuffer(buf, dtype=np.uint8).reshape((out_h, out_w, 3)).copy()
             t_vod = t0 + (idx / fps)
@@ -110,10 +114,13 @@ def iter_video_frames(
             yield t_vod, frame
     finally:
         proc.stdout.close()
-        if proc.stderr is not None:
-            proc.stderr.close()
-        proc.terminate()
-        proc.wait(timeout=5)
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
 
 
 def extract_single_frame(

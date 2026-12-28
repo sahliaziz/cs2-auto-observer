@@ -230,7 +230,12 @@ class OcrEngine:
             from rapidocr import RapidOCR
 
             self._rec_engine = RapidOCR(
-                params={"Global.use_det": False, "Global.use_cls": False, "Global.use_rec": True}
+                params={
+                    "Global.use_det": False, "Global.use_cls": False, "Global.use_rec": True,
+                    # Tiny HUD crops. Avoid competing with concurrent FFmpeg decoders.
+                    "EngineConfig.onnxruntime.intra_op_num_threads": 1,
+                    "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                }
             )
         return self._rec_engine
 

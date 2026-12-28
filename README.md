@@ -70,6 +70,51 @@ The pipeline is split into two self-contained notebooks so you can run CPU-heavy
 
 ---
 
+## Automatic Match Collection
+
+`auto_observer.collect` finds an event's official ESL broadcasts, matches them to public replays, and builds a dataset from the maps that pass QA. It needs `ffmpeg`, Deno or Node, and `pip install "yt-dlp[default]"`. Plain `yt-dlp` lacks a component, and YouTube then answers 403. No replay links or start and end times have to be typed in.
+
+```bash
+# See what would be collected. Metadata only.
+python -m auto_observer.collect --event "IEM Rio 2026" --find-only
+
+# Collect the first 10 maps, then raise the number to go on
+python -m auto_observer.collect --event "IEM Rio 2026" --max-maps 10 --remove-video
+```
+
+To add replays you downloaded by hand, for example from HLTV, put the `.dem`, `.zip`, `.rar` or `.tgz` files in a folder:
+
+```bash
+python -m auto_observer.collect --replays ~/Downloads/replays --root auto_observer_work/collect-local --max-maps 10
+```
+
+Event, teams, map number and map are read from HLTV-style names, such as `iem-beijing-2026-navi-vs-furia-bo3/navi-vs-furia-m1-mirage.dem`. For renamed files, the teams and map are read from the replay, and `--event` supplies the event. The originals are only read, never changed or deleted. Reading `.rar` needs `unrar`, `bsdtar` or `7z`.
+
+Run the same command again to resume. Finished maps are reused and nothing is downloaded twice.
+
+- **Sources:** replays come from `blanchon/opencs2_dataset_demo` and `cs2povarchive/cs2-demos` on Hugging Face. Downloads are checked against the listed size and SHA-256.
+- **Matching:** teams, map, map number and event must all agree. Anything else goes to `review.json` with the reason: split replays, rematches, missing or unclear chapters, and broadcasts that stop mid-map.
+- **`matches.json`** can also be loaded by notebook 01, which ignores the extra fields (`series_id`, `event`, `map_name`, `demo_bytes`, `sha256`).
+- **Queue:** `queue.json` holds a status and reason per map. A failed map is skipped, and the dataset is built from the maps that passed. Use `--retry-failed` to try failed maps again. Failed downloads are always tried again on the next run, and three in a row stop the run.
+- **Exit codes:** `0` every selected map passed, `2` some passed, `1` none passed, `3` stopped at a disk limit.
+- **Disk:** everything in `auto_observer_work` counts towards `--max-disk-gb` (default 200), and `--reserve-gb` (default 50) always stays free. Both are checked before each download. Allow about 2 GB per map, plus the broadcast.
+- **`--remove-video`** deletes a clip once its map has passed, and a broadcast once every map using it has passed. **`--remove-replays`** does the same for replays. Both only delete unchanged files that this collection downloaded and recorded in `downloads.json`.
+- **`--map-geometry`** adds line of sight and walking distance. It is off by default because the live client has neither. Do not mix both kinds in one `--root`.
+- Maps of one series always share a split. Adding matches can move a series to another split, so rebuild and retrain together.
+
+**Several computers:** split `matches.json` by whole series into one file per computer, and run each part with its own `--root` and the same code version. Then copy each part's `queue.json`, `features/` and `aligned/` back, without videos or replays, and import them:
+
+```bash
+python -m auto_observer.collect --root auto_observer_work/collect --max-maps 999 \
+  --import-from incoming/pc2 --import-from incoming/pc3
+```
+
+The main `--root` needs a `matches.json` with all series. Maps made with other code, settings or source files are refused, and checksums are verified before and after copying. Runs that share one `--workspace` download one broadcast at a time. Building the dataset loads all rounds into memory, about 3 MB per round.
+
+Only ESL's 2026 graphics are supported (`configs/huds/esl_2026.yaml`).
+
+---
+
 ## Option B — Local CLI Workflow
 
 Requires [uv](https://docs.astral.sh/uv/), `ffmpeg`/`ffprobe`, and Python 3.14+ (CUDA 13.2 PyTorch index is configured in [pyproject.toml](pyproject.toml); adjust `[tool.uv.sources]` if running CPU-only).
@@ -162,6 +207,9 @@ uv run python scripts/compare_maps.py \
 │   └── generate_matches_json.py      # Auto-detect YouTube map chapters into matches.json
 ├── src/auto_observer/
 │   ├── cli.py                        # Typer CLI entrypoint (`auto-observer`)
+│   ├── collect.py                    # Event -> broadcasts + replays -> queue -> dataset
+│   ├── discover.py                   # Strict broadcast-to-replay matching
+│   ├── pipeline.py                   # Per-map download, caching, alignment and dataset checks
 │   ├── demo/                         # .dem parser, awpy 3.x map assets, smoke-occluded LOS & NavMesh
 │   ├── features/                     # Feature schema (63/13/17/9 dims) & causal 4 Hz builder
 │   ├── vod/                          # yt-dlp ingest, FFmpeg streaming, HUD profiles, RapidOCR & template cache

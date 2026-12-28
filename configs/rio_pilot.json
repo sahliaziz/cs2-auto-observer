@@ -1,0 +1,32 @@
+{
+  "series": [
+    {
+      "archive_name": "iem-rio-2026-2393081",
+      "series_id": "2393081",
+      "vod_url": "https://www.youtube.com/watch?v=fp28ldYFKuU",
+      "max_height": 480,
+      "maps": [
+        {
+          "name": "vitality-vs-red-canids-m1-nuke",
+          "match_id": "rio2026_2393081_m1",
+          "demo_url": "https://huggingface.co/datasets/blanchon/opencs2_dataset_demo/resolve/main/demos/shard-europe-10892ed9/2393081/vitality-vs-red-canids-m1-nuke.dem",
+          "vod_start_sec": 2131,
+          "vod_end_sec": 4878,
+          "sha256": "552c87d8a6cba57c6f8f86c680aae67fda38131856712df8449b296de1085d14",
+          "demo_bytes": 431967187,
+          "map_name": "de_nuke"
+        },
+        {
+          "name": "vitality-vs-red-canids-m2-overpass",
+          "match_id": "rio2026_2393081_m2",
+          "demo_url": "https://huggingface.co/datasets/blanchon/opencs2_dataset_demo/resolve/main/demos/shard-europe-10892ed9/2393081/vitality-vs-red-canids-m2-overpass.dem",
+          "vod_start_sec": 5591,
+          "vod_end_sec": 8504,
+          "sha256": "ba88a133e9297e3d577ac5003cf0c0d179084e9821d2a3d36be9ff020a302922",
+          "demo_bytes": 481650716,
+          "map_name": "de_overpass"
+        }
+      ]
+    }
+  ]
+}

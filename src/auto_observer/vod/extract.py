@@ -207,10 +207,9 @@ def fuse_observed_cues(
     if nameplate_player_idx is not None and nameplate_score >= profile.thresholds.name_match_min_score:
         return nameplate_player_idx, "in_eye", float(name_conf * 0.92), False
 
-    if slot_player is not None and obs_card_visible and slot_conf >= 0.75:
-        return slot_player, "in_eye", float(slot_conf * 0.85), False
-
-    # Live HUD present, no bottom nameplate -> free-cam / overhead / cinematic
+    # Live HUD present, no readable bottom nameplate -> free-cam / overhead / cinematic.
+    # A sidebar highlight alone never names a player: bright scenery can trigger both the
+    # highlight and `obs_card_visible` while the camera is free.
     if not obs_card_visible:
         return -1, "free_cam", 0.90, True
     return -1, "free_cam", 0.65, False

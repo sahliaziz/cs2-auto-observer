@@ -18,6 +18,9 @@ cookies.txt
 *.pem
 *.key
 
+# Our notes and handoffs for other LLMs (README.md stays in the repo)
+testDocs/
+
 # Local notebook workspaces, match catalogs, raw demos/VODs/archives, caches, and derived outputs
 data/
 runs/
