@@ -54,6 +54,9 @@ struct ObsBinHeader {
     best_stay_scale: f32,
     min_dwell_steps: usize,
     source_checkpoint: String,
+    /// Trained with the line of sight signals (see los.rs)
+    #[serde(default)]
+    needs_line_of_sight: bool,
     tensors: Vec<TensorEntry>,
 }
 
@@ -333,6 +336,7 @@ pub struct STObsNetRunner {
     pub model_path: String,
     pub default_stay_scale: f32,
     pub default_min_dwell_steps: usize,
+    needs_line_of_sight: bool,
     norm: NormStats,
     in_proj_0: Linear,
     in_proj_1: LayerNorm,
@@ -488,6 +492,7 @@ impl STObsNetRunner {
             model_path: path.to_string_lossy().to_string(),
             default_stay_scale: header.best_stay_scale,
             default_min_dwell_steps: header.min_dwell_steps,
+            needs_line_of_sight: header.needs_line_of_sight,
             norm,
             in_proj_0,
             in_proj_1,
@@ -743,6 +748,8 @@ pub struct ObserverDecision {
 
 pub struct LiveObserverEngine {
     runner: Option<STObsNetRunner>,
+    /// Used instead of a line of sight model on maps without a map file
+    fallback: Option<STObsNetRunner>,
     pub cur_obs: i32,
     pub dwell_steps: usize,
     pub dwell_s: f32,
@@ -753,6 +760,7 @@ impl LiveObserverEngine {
     pub fn new() -> Self {
         Self {
             runner: None,
+            fallback: None,
             cur_obs: -1,
             dwell_steps: 0,
             dwell_s: 0.0,
@@ -778,15 +786,31 @@ impl LiveObserverEngine {
             .unwrap_or_default()
     }
 
+    pub fn needs_line_of_sight(&self) -> bool {
+        self.runner.as_ref().is_some_and(|r| r.needs_line_of_sight)
+    }
+
+    pub fn has_fallback(&self) -> bool {
+        self.fallback.is_some()
+    }
+
     pub fn load_obsbin(&mut self, path: Option<&Path>) -> Result<(f32, usize), String> {
         match path {
             None => {
                 self.runner = None;
+                self.fallback = None;
                 self.reset_round();
                 Ok((1.0, 3))
             }
             Some(p) => {
                 let r = STObsNetRunner::load_obsbin(p)?;
+                // `<name>.fallback` beside `<name>.obsbin` is an ordinary model
+                let fb = p.with_extension("fallback");
+                self.fallback = if r.needs_line_of_sight && fb.is_file() {
+                    Some(STObsNetRunner::load_obsbin(&fb)?)
+                } else {
+                    None
+                };
                 let defaults = (r.default_stay_scale, r.default_min_dwell_steps);
                 self.runner = Some(r);
                 self.reset_round();
@@ -796,7 +820,7 @@ impl LiveObserverEngine {
     }
 
     pub fn reset_round(&mut self) {
-        if let Some(r) = &mut self.runner {
+        for r in self.runner.iter_mut().chain(self.fallback.iter_mut()) {
             r.reset_round();
         }
         self.cur_obs = -1;
@@ -847,7 +871,11 @@ impl LiveObserverEngine {
             && (prev_obs as usize) < N_PLAYERS
             && !feat.is_alive[prev_obs as usize];
 
-        let (u_scores, mut s_scores) = if let Some(runner) = &mut self.runner {
+        let runner = match &mut self.fallback {
+            Some(fallback) if !feat.has_line_of_sight => Some(fallback),
+            _ => self.runner.as_mut(),
+        };
+        let (u_scores, mut s_scores) = if let Some(runner) = runner {
             runner.score_raw(
                 &feat.x_player,
                 &feat.x_edge,

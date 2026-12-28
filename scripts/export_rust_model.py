@@ -90,6 +90,7 @@ def export_obsbin(
         },
         "best_stay_scale": float(ckpt.get("best_stay_scale", 1.0)),
         "min_dwell_steps": int(ckpt.get("min_dwell_steps", 3)),
+        "needs_line_of_sight": ckpt.get("input_mode") == "live_los",
         "source_checkpoint": ckpt_p.name,
         "tensors": tensors_meta,
     }

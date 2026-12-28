@@ -5,6 +5,7 @@ edition = "2021"
 description = "Native Windows CS2 Auto-Observer GUI client with pure-Rust ST-ObsNet inference"
 
 [dependencies]
+awpy = "=3.7.0" # same wall check as the training data
 chrono = "0.4"
 directories = "6"
 eframe = "0.31"

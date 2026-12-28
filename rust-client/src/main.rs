@@ -6,6 +6,7 @@ mod controller;
 mod features;
 mod gsi;
 mod gui;
+mod los;
 mod model;
 mod win32;
 

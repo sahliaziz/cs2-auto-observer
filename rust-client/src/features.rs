@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::PI;
 
 use crate::gsi::{GsiPlayer, GsiSnapshot};
+use crate::los::LineOfSight;
 
 pub const N_PLAYERS: usize = 10;
 pub const PLAYER_DIM: usize = 63;
@@ -106,10 +107,10 @@ const MAX_EVENT_AGE_S: f64 = 30.0;
 const DEFAULT_DIST_HU: f32 = 4000.0;
 const ROUND_TIME_S: f32 = 115.0;
 const C4_TIMER_S: f32 = 40.0;
-const EYE_HEIGHT_STAND: f32 = 64.0;
+pub(crate) const EYE_HEIGHT_STAND: f32 = 64.0;
 const TARGET_CHEST_HEIGHT: f32 = 46.0;
-const SMOKE_RADIUS_HU: f32 = 144.0;
-const SMOKE_CENTER_Z_OFFSET: f32 = 60.0;
+pub(crate) const SMOKE_RADIUS_HU: f32 = 144.0;
+pub(crate) const SMOKE_CENTER_Z_OFFSET: f32 = 60.0;
 
 #[derive(Debug, Clone)]
 pub struct OnlineStepFeatures {
@@ -129,6 +130,7 @@ pub struct OnlineStepFeatures {
     pub x_global: [f32; GLOBAL_DIM],
     pub is_alive: [bool; N_PLAYERS],
     pub time_since_death: [f32; N_PLAYERS],
+    pub has_line_of_sight: bool,
 }
 
 fn angle_delta_deg(cur: f32, prev: f32) -> f32 {
@@ -146,11 +148,11 @@ fn view_dir_unit(yaw_deg: f32, pitch_deg: f32) -> [f32; 3] {
     [(cp * y.cos()) as f32, (cp * y.sin()) as f32, (-p.sin()) as f32]
 }
 
-fn vec3_norm(v: [f32; 3]) -> f32 {
+pub(crate) fn vec3_norm(v: [f32; 3]) -> f32 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
-fn vec3_sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn vec3_sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
@@ -158,7 +160,7 @@ fn vec3_dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn segment_intersects_sphere(p0: [f32; 3], p1: [f32; 3], center: [f32; 3], radius: f32) -> bool {
+pub(crate) fn segment_intersects_sphere(p0: [f32; 3], p1: [f32; 3], center: [f32; 3], radius: f32) -> bool {
     let d = vec3_sub(p1, p0);
     let len_sq = vec3_dot(d, d);
     if len_sq < 1e-8 {
@@ -208,6 +210,7 @@ fn sum_window(dq: &VecDeque<(f64, f32)>, now: f64, win_s: f64) -> f32 {
 }
 
 pub struct OnlineFeatureTracker {
+    pub sight: LineOfSight,
     sid_to_slot: HashMap<String, usize>,
     slot_to_sid: [String; N_PLAYERS],
     slot_teams: [String; N_PLAYERS],
@@ -246,6 +249,7 @@ pub struct OnlineFeatureTracker {
 impl OnlineFeatureTracker {
     pub fn new() -> Self {
         Self {
+            sight: LineOfSight::default(),
             sid_to_slot: HashMap::new(),
             slot_to_sid: std::array::from_fn(|_| String::new()),
             slot_teams: std::array::from_fn(|_| String::new()),
@@ -305,6 +309,7 @@ impl OnlineFeatureTracker {
         self.prev_grenade_count = [0; N_PLAYERS];
         self.death_ts = [-1.0; N_PLAYERS];
         self.seen_grenade_ids.clear();
+        self.sight.reset_round();
         for i in 0..N_PLAYERS {
             self.prev_weapon[i].clear();
             self.shots[i].clear();
@@ -495,15 +500,13 @@ impl OnlineFeatureTracker {
             }
         }
 
-        let mut active_smokes: Vec<[f32; 3]> = Vec::new();
+        self.sight.track_smokes(snap);
+        let los = self.sight.signals(now, &pos, &vel, &is_alive, &side_t);
         for (eid, g) in &snap.grenades {
             if self.seen_grenade_ids.insert(eid.clone()) {
                 if let Some(&owner_slot) = self.sid_to_slot.get(&g.owner) {
                     self.util_throws[owner_slot].push_back(now);
                 }
-            }
-            if g.gtype == "smoke" && g.effecttime > 0.0 {
-                active_smokes.push([g.position[0], g.position[1], g.position[2] + SMOKE_CENTER_Z_OFFSET]);
             }
         }
 
@@ -538,7 +541,7 @@ impl OnlineFeatureTracker {
             cur_bomb_xyz = self.last_bomb_xyz;
         }
 
-        // Pairwise 3D geometry (distance, aim angles, closing speed, smoke occlusion)
+        // Pairwise 3D geometry (distance, aim angles, closing speed)
         let mut dist_3d = [[0.0f32; N_PLAYERS]; N_PLAYERS];
         let mut aim_ij = [[180.0f32; N_PLAYERS]; N_PLAYERS];
         let mut closing = [[0.0f32; N_PLAYERS]; N_PLAYERS];
@@ -582,14 +585,11 @@ impl OnlineFeatureTracker {
                 let ld = dist_3d[i][j].ln_1p() / 8.5;
                 x_edge[i][j][EDGE_LOG_DIST_3D] = ld;
                 x_edge[i][j][EDGE_LOG_NAV_DIST] = ld;
-                // Check smoke block only (wall LOS = 0 without NavMesh)
-                let _blocked = active_smokes
-                    .iter()
-                    .any(|&sc| segment_intersects_sphere(eyes[i], chests[j], sc, SMOKE_RADIUS_HU));
-                x_edge[i][j][EDGE_HAS_GEO_LOS] = 0.0;
-                x_edge[i][j][EDGE_HAS_CLEAR_LOS] = 0.0;
-                x_edge[i][j][EDGE_HAS_FUTURE_LOS_05] = 0.0;
-                x_edge[i][j][EDGE_HAS_FUTURE_LOS_10] = 0.0;
+                // All zero unless the model needs line of sight
+                x_edge[i][j][EDGE_HAS_GEO_LOS] = los[i][j][0];
+                x_edge[i][j][EDGE_HAS_CLEAR_LOS] = los[i][j][1];
+                x_edge[i][j][EDGE_HAS_FUTURE_LOS_05] = los[i][j][2];
+                x_edge[i][j][EDGE_HAS_FUTURE_LOS_10] = los[i][j][3];
                 x_edge[i][j][EDGE_AIM_ANGLE_I_TO_J_NORM] = aim_ij[i][j] / 180.0;
                 x_edge[i][j][EDGE_AIM_ANGLE_J_TO_I_NORM] = aim_ij[j][i] / 180.0;
                 x_edge[i][j][EDGE_CLOSING_SPEED_NORM] = (closing[i][j] / 400.0).clamp(-2.0, 2.0);
@@ -728,6 +728,9 @@ impl OnlineFeatureTracker {
                     continue;
                 }
                 if side_t[j] != side_t[i] {
+                    for (best, &v) in pf[P_HAS_GEO_LOS..=P_HAS_FUTURE_LOS_10].iter_mut().zip(&los[i][j]) {
+                        *best = best.max(v);
+                    }
                     enemy_dists.push(dist_3d[i][j]);
                     min_aim_to = min_aim_to.min(aim_ij[i][j]);
                     min_aim_from = min_aim_from.min(aim_ij[j][i]);
@@ -857,6 +860,7 @@ impl OnlineFeatureTracker {
             x_global,
             is_alive,
             time_since_death,
+            has_line_of_sight: self.sight.is_ready(),
         }
     }
 }

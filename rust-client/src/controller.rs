@@ -577,7 +577,11 @@ impl LiveObserverController {
             model_name: g.engine.model_name(),
             model_is_neural: g.engine.is_neural(),
             model_path: g.engine.model_path(),
-            model_error: g.model_error.clone(),
+            model_error: if g.model_error.is_empty() {
+                line_of_sight_warning(&g)
+            } else {
+                g.model_error.clone()
+            },
             observing_active: g.observing_active,
             backend: g.config.backend.clone(),
             backend_status: g.backend.status_text(),
@@ -606,6 +610,15 @@ impl LiveObserverController {
             players,
             logs: g.logs.iter().cloned().collect(),
         }
+    }
+}
+
+fn line_of_sight_warning(g: &SharedState) -> String {
+    let warning = g.tracker.sight.warning();
+    match (warning.is_empty(), g.engine.has_fallback()) {
+        (true, _) => String::new(),
+        (false, true) => format!("{warning}. Using the model without it."),
+        (false, false) => format!("{warning}. Picks will be worse, use another model."),
     }
 }
 
@@ -655,6 +668,10 @@ fn ingest_payload_inner(
         return g.last_decision.clone();
     }
 
+    let (needs_los, model_path) = (g.engine.needs_line_of_sight(), g.engine.model_path());
+    if let Some(msg) = g.tracker.sight.prepare(needs_los, &model_path, &snap.map_name) {
+        g.log(msg);
+    }
     let feat = g.tracker.step(&snap);
     let stay_scale = g.config.stay_scale;
     let min_dwell_steps = g.config.min_dwell_steps;
