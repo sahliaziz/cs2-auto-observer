@@ -335,6 +335,59 @@ def test_local_folder_end_to_end(world, downloads):
     assert snapshot(downloads) == before
 
 
+def test_event_name_without_its_accented_letter(tmp_path):
+    """HLTV writes Krakow with an accent, and drops that letter from its file names."""
+    assert disc.same_event_name("IEM Krakow 2026", "iem-krakw-2026")
+    for other in ("iem-krakw-2025", "iem-krak-2026", "iem-krakaw-2026", "iem-krakw", "em-krakw-2026", "iem-rio-2026"):
+        assert not disc.same_event_name("IEM Krakow 2026", other)
+    assert not disc.same_event_name("ESL Pro League Season 24", "esl-pro-league-season-2")
+    folder = tmp_path / "iem-krakw-2026-a-vs-b-bo3-xYz_1"
+    folder.mkdir()
+    (folder / "a-vs-b-m1-nuke.dem").write_bytes(b"x")
+    assert [r["event"] for r in disc.local_rows(tmp_path, ["IEM Krakow 2026"])[0]] == ["IEM Krakow 2026"]
+
+
+def test_accented_and_plain_event_names_are_the_same(tmp_path):
+    """The person, the public sets and the video titles can each write the accent or leave it out."""
+    accented, plain = "IEM Krak\u00f3w 2026", "IEM Krakow 2026"
+    assert disc.words(accented) == disc.words("IEM Krako\u0301w 2026") == disc.words(plain) == "iem krakow 2026"
+    assert disc.words("\u0141\u00f3d\u017a Malm\u00f6") == "lodz malmo"
+    assert disc.parse_local_name("a-vs-b-m1-nuke", "iem-krak\u00f3w-2026-a-vs-b-bo3")["event"] == "iem-krakow-2026"
+    (tmp_path / "iem-krakw-2026-a-vs-b-m1-nuke.dem").write_bytes(b"x")
+    for asked in (accented, plain):
+        for public in (accented, plain):
+            local, _ = disc.local_rows(tmp_path, [asked])
+            rows = disc.add_local([replay("a-vs-b-m1-nuke", "77", event=public)], local)
+            assert [(r["source"], r["match_id"], r["event"]) for r in rows] == [("local", "77", asked)]
+            assert names(disc.match_videos(rows, [show(["A vs B - Map 1 (Nuke)"], title=f"{public} - Day 1")])[0])
+
+
+def test_public_names_correct_the_spelling_without_event(tmp_path):
+    (tmp_path / "iem-krakw-2026-a-vs-b-m1-nuke.dem").write_bytes(b"x")
+
+    def event(public):
+        return disc.local_rows(tmp_path, [], public)[0][0]["event"]
+    assert event(["IEM Rio 2026", "IEM Krak\u00f3w 2026", "IEM Krak\u00f3w 2026", None]) == "IEM Krak\u00f3w 2026"
+    assert event(["IEM Krakow 2025", "IEM Rio 2026"]) == "iem krakw 2026"
+    assert event(["IEM Krakow 2026", "IEM Krakew 2026"]) == "iem krakw 2026"  # Two fit, so neither is chosen
+    assert event(["IEM Krakow 2026", "IEM Krakw 2026"]) == "iem krakw 2026"  # A correct spelling is left alone
+
+
+def test_replay_folder_alone_finds_the_event(tmp_path, monkeypatch):
+    folder = tmp_path / "replays"
+    folder.mkdir()
+    (folder / "iem-krakw-2026-a-vs-b-m1-nuke.dem").write_bytes(b"x")
+    asked = []
+    monkeypatch.setattr(disc, "fetch_index", lambda cache: None)
+    monkeypatch.setattr(disc, "opencs2_rows", lambda df: [])
+    monkeypatch.setattr(disc, "fetch_archive", lambda: [replay("a-vs-b-m1-nuke", "77", event="IEM Krak\u00f3w 2026")])
+    monkeypatch.setattr(disc, "find_broadcasts", lambda event: asked.append(event) or [("https://example.com/show", "Day 1")])
+    monkeypatch.setattr(disc, "video_metadata", lambda url, cache: show(["A vs B - Map 1 (Nuke)"], title="IEM Krakow 2026 - Day 1"))
+    catalog, review = col.find([], [], [], tmp_path, folder)
+    assert asked == ["IEM Krak\u00f3w 2026"] and review == []
+    assert [s["series_id"] for s in catalog["series"]] == ["77"] and catalog["series"][0]["maps"][0]["demo_path"]
+
+
 def test_replay_identified_from_its_content(tmp_path, monkeypatch):
     path = tmp_path / "renamed.dem"
     path.write_bytes(b"x")

@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 from urllib.parse import quote, unquote
 import zipfile
@@ -275,7 +276,10 @@ def match_series_video(rows: list[dict], video: dict) -> tuple[dict, list[dict]]
 
 
 def words(text: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    """Lowercase words without punctuation. Accented letters count as plain ones, so "Krak\u00f3w" is "krakow"."""
+    text = text.lower().translate(str.maketrans("\u0142\u00f8\u0111\u0131", "lodi"))  # These have no separate accent
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return " ".join(re.findall(r"[a-z0-9]+", text))
 
 
 def yt_metadata(url: str, *extra: str) -> str:
@@ -365,7 +369,7 @@ def match_videos(rows: list[dict], videos: list[dict]) -> tuple[dict, list[dict]
 
 
 def slug(text: str) -> str:
-    return "-".join(re.findall(r"[a-z0-9]+", text.lower()))
+    return words(text).replace(" ", "-")
 
 
 def parse_local_name(stem: str, folder: str) -> dict | None:
@@ -424,6 +428,27 @@ def extract_member(path: Path, member: str, dest: Path) -> None:
         subprocess.run(cmd, check=True, stdout=out)
 
 
+def same_event_name(event: str, local: str) -> bool:
+    """HLTV drops accented letters from file names: "IEM Krak\u00f3w 2026" becomes "iem-krakw-2026".
+
+    One word of five or more letters may lack one letter. Numbers and all other words must be equal."""
+    a, b = words(event).split(), words(local).split()
+    if a == b:
+        return True
+    differ = [(x, y) for x, y in zip(a, b) if x != y]
+    return len(a) == len(b) and len(differ) == 1 and all(
+        len(x) >= 5 and x.isalpha() and y in {x[:i] + x[i + 1:] for i, c in enumerate(x) if c in "aceilnosuyz"}
+        for x, y in differ)
+
+
+def public_spelling(local: str, public: dict[str, str]) -> str:
+    """The public event name for a file name with a dropped letter. Empty when none fits, or more than one."""
+    if words(local) in public:
+        return ""  # Already spelled correctly
+    fits = [name for name in public.values() if same_event_name(name, local)]
+    return fits[0] if len(fits) == 1 else ""
+
+
 def identify_replay(path: Path) -> dict | None:
     """Teams and map from the replay itself, for files that were renamed."""
     from auto_observer.demo.parser import parse_demo
@@ -436,9 +461,13 @@ def identify_replay(path: Path) -> dict | None:
                 no_number=True)
 
 
-def local_rows(folder: Path, events: list[str]) -> tuple[list[dict], list[dict]]:
-    """Replays that a person downloaded. Files are only read, never moved or changed."""
+def local_rows(folder: Path, events: list[str], public: list[str] = ()) -> tuple[list[dict], list[dict]]:
+    """Replays that a person downloaded. Files are only read, never moved or changed.
+
+    `events` are the names the person asked for. `public` are the names in the public replay sets. They only correct
+    the spelling in a file name, and only when exactly one of them fits."""
     rows, review = [], []
+    public = {words(e): e for e in public if e}
     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
         kind = path.suffix.lower()
         try:
@@ -464,6 +493,8 @@ def local_rows(folder: Path, events: list[str]) -> tuple[list[dict], list[dict]]
                 review.append({"replay": label, "reason": "teams and map not recognized"})
                 continue
             event = next((e for e in events if words(e) == words(info["event"])), "") or \
+                next((e for e in events if same_event_name(e, info["event"])), "") or \
+                public_spelling(info["event"], public) or \
                 info["event"].replace("-", " ") or (events[0] if len(events) == 1 else "")
             if not event:
                 review.append({"replay": label, "reason": "event not recognized. Name it with --event"})

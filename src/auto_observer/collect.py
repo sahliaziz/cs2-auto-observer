@@ -112,7 +112,7 @@ def find(events: list[str], vods: list[str], series_ids: list[str], root: Path,
         discover.opencs2_rows(discover.fetch_index(root / "opencs2-index")) + discover.fetch_archive())
     review = []
     if replays:
-        local, review = discover.local_rows(replays, events)
+        local, review = discover.local_rows(replays, events, [r["event"] for r in rows])
         rows = discover.add_local(rows, local)
         events = events or list(dict.fromkeys(r["event"] for r in local))
     if series_ids:
